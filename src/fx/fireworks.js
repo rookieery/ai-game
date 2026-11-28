@@ -1,7 +1,11 @@
 // 烟花系统 v2: 三型发射器 × 全弹道可见 × 6 站布点（+ 过山车顶旁第 7 座垂柳塔）+ 自动秀编排 + F 点射 + 地标礼花
+// v2.1 尾迹与闪星 (2026-11-28 第 1 期): 五种新花型进常规秀轮换 + 升空亮头渐亮 + 「普通烟花」总开关; 参数由第 0 期沙盒按
+//       塔顶环廊机位 4K@150% 对照用户提供的实拍视频定调 (shots/fw_reference/phase0)
 // 弹道五段全程可读: 管口点火闪光 → 亮彗星头 + 密集尾迹 → 顶点白热爆闪 → 花型展开 → 余烬闪烁熄灭
 // 花型: A 牡丹(三层球壳) / B 垂柳(金瀑长垂+滴烬) / C 椰芯(大火星二次炸裂)
-// 架构: 单 Points 池 ShaderMaterial 加色混合, CPU 积分; 彗星头占池首专用槽位, 其余粒子环形覆写
+//       + 金椰(粗叶瓣) / 银冠(珠串线, 之后转闪星) / 彩叶 / 闪星 / 雨帘 (配方见 RECIPES; 只进常规秀与终曲的轮换)
+// 架构: 两个 Points 池共用同一套着色器画法, CPU 积分。星体池(容量 MAX)放火星 / 亮头 / 闪星, 彗星头占池首专用槽位;
+//       余烬池(容量 EMAX)放星体边飞边掉下来的小粒子(珠串尾迹 / 升空尾迹 / 亮头光晕), 两池各自环形覆写
 // 声音: 升空 / 爆裂 / 火星分裂三个触发点把事件位置换算成「距离 + 方位」交给 audio;
 //       音色合成、声延迟(343m/s)、距离衰减、声像都在 core/fw_sound.js
 // 主题色板与品牌色一致; 零外部素材
@@ -10,7 +14,7 @@
 //       炸点高度 = 该处观景眼位 + 设置「地标炸点高度」(相对值); 发射架/炸点表/到顶触发见 fx/fw_director.js
 import * as THREE from "three";
 
-const MAX = 10240;       // 粒子池容量（7 站终曲 + 三处地标礼花逐帧实测峰值约 6400 并发; 留出与下一轮常规秀重叠的余量; stats().overflow 应为 0）
+const MAX = 10240;       // 星体池容量（7 站终曲 + 三处地标礼花逐帧实测峰值约 6400 并发; 留出与下一轮常规秀重叠的余量; stats().overflow 应为 0）
 const HEAD_MAX = 16;     // 池首保留槽位: 彗星头专用（常规粒子从 HEAD_MAX 起环形覆写, 不会侵占头部）
 const GRAV = 3.2;        // 余烬重力（远小于真实 g, 梦幻缓坠）
 const DRAG_PER_S = 0.6;  // vel *= DRAG_PER_S^dt 的大气阻尼
@@ -26,6 +30,18 @@ const SIZE_REF = 2.1;     // 「普通火星」的 aSize(牡丹均值); 上限�
 const SIZE_MIN = 1.5;     // 精灵屏幕下限(像素), 防远处亚像素闪烁
 const CAP_BOOST = 0.25;   // 被上限截断时的能量补偿: vColor × (原尺寸/钳后尺寸)^(2×CAP_BOOST)。0 = 不补(近处不更亮); 0.5 = 按直径比补(近处炸点糊成光团)
 const BRIGHT_BASE = 0.2;  // 亮度滑杆 100% 对应的系数: 与高斯亮核配套标定(0.6 时爆裂后 0.5s 内辉光会把炸点周围的天空冲灰)
+
+// ---- 余烬池 / 口径 / 闪星 (v2.1) ----
+const EMAX = 65536;      // 余烬池容量: 第 0 期实测 21 发整波齐放峰值约 4.2 万颗; stats().emberOverflow 应为 0
+const REF_D = 140;       // 花型参数的标定距离（米）: 配方里的 px 尺寸与珠距在这个距离上成立
+const REF_US = 635.3;    // 定调画布的 uScale（2560×1271 CSS 画布的半高）: 配方里的 px 按「相对画布半高的角度」生效, 换窗口大小观感不变
+const CAL_MIN = 0.5;     // 口径下限: 炸点近于 CAL_MIN×REF_D = 70m 时整发弹不再缩小 —— 靠近只会让它在屏幕上更大更亮 (与原有火星同一行为)
+const CAL_MAX = 2.4;     // 口径上限（约 340 米）
+const SPACE_D = 45;      // 珠距的截止距离（米）: 炸点近于它时余烬的间距不再随距离变密
+const MIN_SPACE = 0.25;  // 相邻两颗余烬的最小间距（米）: 贴脸的弹不至于掉落频率失控
+const WIND = new THREE.Vector3(1.5, 0, 0.35); // 闪星随风漂移的速度（米/秒）
+const DK_N = 64;         // 阻尼档位数（档位 = 阻尼率 × 20, 最大 3.2/秒）; 每帧只算一张 exp 表, 粒子查表
+const dk = new Float32Array(DK_N);
 
 export const KIND_NAME = { A: "牡丹发射架", B: "垂柳塔", C: "椰芯连环炮" };
 
@@ -67,6 +83,74 @@ const _pal = {};
 function pal(kind) {
   if (!_pal[kind]) _pal[kind] = { A: PAL_A, B: PAL_B, C: PAL_C }[kind].map((h) => new THREE.Color(h));
   return _pal[kind];
+}
+
+// ---------- 新花型配方 (v2.1) ----------
+// px = 定调画布 (半高 REF_US) 上、距离 dm 处的 CSS 像素: aSize = px·dm/REF_US, 与当前画布无关 ——
+//      着色器按当前 uScale 投影, 换窗口大小对应的角度不变; 炸点近于 70m 时 dm 停在 70m (靠近只会更大更亮, 同原有火星)
+// sp = 星体初速 米/秒 / life = 寿命秒 / g 重力 / drag 阻尼率(每秒) / boost 亮度系数(与原有火星同口径, 再乘 BRIGHT_BASE)
+// trail = 尾迹: sp 屏幕珠距(px) / life 余烬寿命 / px 余烬大小 / eb 余烬亮度系数; 缺 col = 与星体同色
+// 每一发的口径 k = 炸点到相机的距离 / REF_D（钳在 CAL_MIN..CAL_MAX）: 速度、重力 ×k, 数量 ×√k —— 远处的弹屏幕大小与 140m 一致
+const NEW_PAL = {
+  frond: ["#6CC4FF", "#3FE0A6", "#FF7A5C", "#C9A8FF", "#FFD84D"], // 彩叶: 天蓝 / 青绿 / 粉红 / 淡紫 / 黄（纯蓝在游戏的夜空上几乎看不见, 用偏青的天蓝）
+  rain: ["#FFB347", "#F4F8FF"],                                   // 雨帘: 金 / 银
+};
+const RECIPES = {
+  palm: {
+    name: "金椰", cone: 78, n: 26, sp: [16, 22], px: 17, col: "#FFF3DC", boost: 4.2, life: [2.7, 3.2], g: 4.0, drag: 0.45,
+    trail: { sp: 2.6, life: 1.1, px: 22, eb: 0.55, col: "#FFA030" },            // 粗叶瓣: 密而大的橙金余烬
+    glow: { every: 4, px: 44, eb: 0.14, life: 1.2, col: "#FF8A28" },            // 叶瓣外圈柔光: 每掉 4 颗余烬补一颗又大又淡的
+    rain: { from: 0.55, rate: 10, life: 1.8, px: 3.0, eb: 1.4, col: "#FFA53B", g: 2.5 }, // 寿命过半后掉金雨
+    sound: "B", flash: 60,
+  },
+  crown: {
+    name: "银冠", n: 130, sp: [15, 21], px: 13, col: "#FFFFFF", boost: 5.0, life: [2.3, 2.7], g: 3.4, drag: 0.6,
+    trail: { sp: 5.5, life: 2.2, px: 3.6, eb: 3.4, col: "#F4F8FF", g: 0.6, drag: 1.2 },                     // 珠串线
+    strobe: { freq: [5, 9], duty: 0.42, life: [5, 7], g: 0.9, boost: 5.5, px: 8, col: "#FFFFFF" },         // 线熄灭后亮头转闪星
+    sound: "A", flash: 60,
+  },
+  frond: {
+    name: "彩叶", cone: 80, n: 22, sp: [13, 18], px: 12, cols: NEW_PAL.frond, boost: 5.0, life: [2.1, 2.5], g: 3.6, drag: 0.5,
+    trail: { sp: 2.6, life: 0.9, px: 14, eb: 1.1 },
+    sound: "A", flash: 50,
+  },
+  strobe: {
+    name: "闪星", n: 240, sp: [8, 26], px: [6, 10], col: "#FFFFFF", boost: 5.0, freq: [4, 9], duty: 0.45, life: [5, 8], g: 1.3, drag: 0.4,
+    sound: "C", flash: 50,
+  },
+  rain: {
+    name: "雨帘", n: 200, sp: [3, 9], up: [1, 3], px: 6, cols: NEW_PAL.rain, boost: 4.5, life: [3.0, 3.6], g: 14, drag: 0.5,
+    trail: { sp: 3.0, life: 1.1, px: 5, eb: 3.0, g: 6.0, drag: 0.6 },                                          // 终速 28 m/s, 约 3.5s 落 50 多米
+    sound: "B", flash: 50,
+  },
+};
+export const RECIPE_NAME = Object.fromEntries(Object.entries(RECIPES).map(([k, v]) => [k, v.name]));
+// 常规秀 / 终曲里新花型的占比与权重（F 点射与地标礼花仍用发射架自己的型号, 行为不变）
+const NEW_MIX = 0.45;
+const NEW_MIX_FINALE = 0.35;
+const NEW_WEIGHTS = [["palm", 30], ["frond", 25], ["crown", 20], ["rain", 15], ["strobe", 10]];
+
+const _hex = {};
+function hexCol(h) {
+  if (!_hex[h]) _hex[h] = new THREE.Color(h);
+  return _hex[h];
+}
+const dragLv = (rate) => Math.max(0, Math.min(DK_N - 1, Math.round(rate * 20)));
+const rr = (a) => a[0] + Math.random() * (a[1] - a[0]);
+// 锥内均匀采样（+Y 为轴, half = 半角弧度）与全球面均匀采样
+function coneDir(half, out) {
+  const ct = Math.cos(half) + Math.random() * (1 - Math.cos(half));
+  const st = Math.sqrt(1 - ct * ct), ph = Math.random() * Math.PI * 2;
+  return out.set(st * Math.cos(ph), ct, st * Math.sin(ph));
+}
+function sphereDir(out) {
+  const ct = Math.random() * 2 - 1, st = Math.sqrt(1 - ct * ct), ph = Math.random() * Math.PI * 2;
+  return out.set(st * Math.cos(ph), ct, st * Math.sin(ph));
+}
+function pickRecipe() {
+  let u = Math.random() * NEW_WEIGHTS.reduce((s, w) => s + w[1], 0);
+  for (const [id, w] of NEW_WEIGHTS) { if ((u -= w) < 0) return id; }
+  return NEW_WEIGHTS[0][0];
 }
 
 export function createFireworks(scene, { camera, audio, renderer }) {
@@ -119,6 +203,27 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   points.frustumCulled = false;
   scene.add(points);
 
+  // 余烬池: 星体边飞边掉下来的小粒子（珠串尾迹 / 升空尾迹 / 亮头光晕）。与星体池同一套着色器源码和画法,
+  // 共用同一组 uniforms; 颜色属性叫 aTint —— 取证脚本按 aColor 找星体池、数「爆裂后首批粒子的质心」, 余烬不该混进去
+  const egeo = new THREE.BufferGeometry();
+  const ePos = new Float32Array(EMAX * 3).fill(-9999);
+  const eCol = new Float32Array(EMAX * 3);
+  const eSize = new Float32Array(EMAX);
+  egeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
+  egeo.setAttribute("aTint", new THREE.BufferAttribute(eCol, 3));
+  egeo.setAttribute("aSize", new THREE.BufferAttribute(eSize, 1));
+  const emat = points.material.clone();
+  emat.vertexShader = emat.vertexShader.replace("attribute vec3 aColor;", "attribute vec3 aTint;").replace("vColor = aColor *", "vColor = aTint *");
+  Object.assign(emat.uniforms, points.material.uniforms);   // 两池共用同一组 uniform 对象, 每帧只更新一处
+  const embers = new THREE.Points(egeo, emat);
+  embers.frustumCulled = false;
+  scene.add(embers);
+  const eVel = new Float32Array(EMAX * 3);
+  const eLife = new Float32Array(EMAX), eLife0 = new Float32Array(EMAX);
+  const eBase = new Float32Array(EMAX * 3); // 余烬本色（已乘亮度系数）
+  const eG = new Float32Array(EMAX), eD = new Uint8Array(EMAX);
+  let eCursor = 0, eAlive = 0, emberOverflow = 0;
+
   const vel = new Float32Array(MAX * 3);
   const life = new Float32Array(MAX);      // <=0 视为空闲（头部槽位不参与积分, 每帧直写）
   const life0 = new Float32Array(MAX);
@@ -127,6 +232,15 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   const twA = new Float32Array(MAX);       // 微闪烁幅度（0 = 不闪）
   const phA = new Float32Array(MAX);       // 微闪烁相位
   const splitA = new Float32Array(MAX);    // >0: 剩余寿命到达此值时二次炸裂（椰芯）
+  // v2.1 星体模式: 0 = 原有粒子（下面的定式不变）/ 1 = 带尾迹的星体 / 2 = 闪星
+  const modeA = new Uint8Array(MAX);
+  const dLvA = new Uint8Array(MAX);         // 每颗星体的阻尼档（模式 1 / 2 用; 原有粒子仍用全局 DRAG_PER_S）
+  const tStyA = new Array(MAX).fill(null);  // 尾迹样式 { life, kSize, boost, col, g, drag }
+  const tAccA = new Float32Array(MAX), tRateA = new Float32Array(MAX);    // 掉落累计 / 频率（颗每秒）
+  const gStyA = new Array(MAX).fill(null), gCntA = new Uint8Array(MAX);   // 叶瓣柔光样式与计数
+  const rStyA = new Array(MAX).fill(null), rAccA = new Float32Array(MAX); // 金雨样式与累计
+  const sStyA = new Array(MAX).fill(null);  // 闪星样式 { freq, duty, life, g, boost, kSize, col }（星体转闪星时全用; 直接出生的闪星只取 duty）
+  const sFreqA = new Float32Array(MAX), sT0A = new Float32Array(MAX);     // 明灭频率 / 开始明灭的时刻（之前全亮）
   let cursor = HEAD_MAX;
 
   // 爆裂闪光 + 管口点火闪光（强度指数衰减, 归零后无开销感知）
@@ -150,6 +264,9 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   let onBurst = null;     // 取证钩子: 每次爆裂回调 { kind, x, y, z, t, aimed, aid }
   let overflow = 0;       // 池子真满时覆写存活粒子的累计数（取证用, 正常为 0）
   let salutesQueued = 0;  // 已入列的地标礼花累计数（取证用: 每轮秀后排了几发）
+  let regularOn = true;   // 设置「普通烟花」: 自动烟花 / F 点射 / 到顶礼花的总开关（在飞的弹照常烧完; 不影响大秀）
+  let showLock = false;   // 大秀放映期间压住普通烟花（由大秀置位）, 两边不会同时放
+  const blocked = () => (showLock ? "show" : !regularOn ? "off" : "");   // "" = 放行; 否则返回拒绝原因
   let nextShow = 8;     // 入园后 8s 首秀
   let showCount = 0;
   let now = 0;
@@ -162,6 +279,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   const _prev = new THREE.Vector3();
   const _right = new THREE.Vector3();
   const _bp = new THREE.Vector3();
+  const _dir = new THREE.Vector3();
+  const _trailCol = hexCol(COL_TRAIL);
 
   // 声学参数: 事件位置 → 到相机的距离 + 相对相机右方的方位（-1 左 .. 1 右）
   function acoustics(p) {
@@ -197,16 +316,51 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     twA[i] = opt.tw ?? 0;
     phA[i] = Math.random() * Math.PI * 2;
     splitA[i] = opt.splitAt ?? 0;
+    // v2.1 模式 1 / 2: 带尾迹的星体与闪星（原有粒子一律是模式 0, 不走这里）
+    const m = opt.mode ?? 0;
+    modeA[i] = m;
+    if (m) {
+      dLvA[i] = dragLv(opt.drag ?? 0.5);
+      tStyA[i] = opt.trail ?? null; tRateA[i] = opt.rate ?? 0; tAccA[i] = Math.random();
+      gStyA[i] = opt.glow ?? null; gCntA[i] = 0;
+      rStyA[i] = opt.rain ?? null; rAccA[i] = 0;
+      sStyA[i] = opt.strobe ?? null;
+      sFreqA[i] = opt.strobe ? rr(opt.strobe.freq) : 0;
+      sT0A[i] = m === 2 ? now + (opt.delay ?? 0) : 0;   // 直接出生的闪星: 先全亮一会儿再开始明灭
+    }
     // 固有色提亮: 补 ACES 中调压缩, 重叠处推过 bloom 阈值; bvar = 亮度随机分层 (颗粒分明)
     const boost = (opt.boost ?? 2.2) * (opt.bvar ? 0.5 + Math.random() : 1);
     base[i3] = color.r * boost; base[i3 + 1] = color.g * boost; base[i3 + 2] = color.b * boost;
   }
 
   function kill(i) {
+    if (i < 0) return;   // 取证的 debugBurst 没有升空亮头
     life[i] = 0;
     const i3 = i * 3;
     colA[i3] = colA[i3 + 1] = colA[i3 + 2] = 0;
     pos[i3 + 1] = -9999;
+  }
+
+  // 余烬: 留在原地慢慢变暗的小粒子, 进余烬池（环形分配; 整圈都还活着才覆写最老的一颗）
+  function ember(x, y, z, vx, vy, vz, c, boost, l, size, g = 0.5, drag = 1.5) {
+    let i = eCursor;
+    if (eLife[i] > 0) {
+      let n = 0;
+      do { i = (i + 1) % EMAX; n++; } while (eLife[i] > 0 && n < EMAX);
+      if (eLife[i] > 0) emberOverflow++;   // 余烬池真满: 只能覆写（取证用, 正常为 0）
+    }
+    eCursor = (i + 1) % EMAX;
+    if (eLife[i] > 0) eAlive--;
+    eAlive++;
+    const i3 = i * 3;
+    ePos[i3] = x; ePos[i3 + 1] = y; ePos[i3 + 2] = z;
+    eVel[i3] = vx; eVel[i3 + 1] = vy; eVel[i3 + 2] = vz;
+    eLife[i] = eLife0[i] = l;
+    eSize[i] = size;
+    eG[i] = g; eD[i] = dragLv(drag);
+    const r = c.r * boost, gg = c.g * boost, b = c.b * boost;
+    eBase[i3] = r; eBase[i3 + 1] = gg; eBase[i3 + 2] = b;
+    eCol[i3] = r * bright; eCol[i3 + 1] = gg * bright; eCol[i3 + 2] = b * bright;
   }
 
   // 常规弹的升空秒数: 竖直速度从 v0y 降到 V_BURST。定向弹拿它当飞行时长 —— 到点时竖直速度恰为 V_BURST
@@ -219,12 +373,15 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   // ---------- 发射 ----------
   // aim 省略 = 常规弹（竖直上升 + 朝园心漂移, v.y 降到 V_BURST 即爆）
   // aim = { x, y, z, T } = 定向弹（地标礼花）: 飞满 T 秒恰好落在 (x, y, z)
-  function launchShell(lid, aim) {
+  // recipeId 省略 = 发射架自己的型号（F 点射 / 地标礼花 / 常规秀里没抽到新花型的弹）; 给了 = 用新花型炸开
+  function launchShell(lid, aim, recipeId) {
     const L = launchers[lid];
     if (!L) return;
     const kind = L.kind;
     const colors = pal(kind);
     const color = colors[(Math.random() * colors.length) | 0];
+    const recipe = recipeId && RECIPES[recipeId] ? recipeId : null;
+    const ci = (Math.random() * (recipe ? RECIPES[recipe].cols?.length ?? 1 : 1)) | 0;   // 新花型的配色下标
     // 常规弹: 炸点高度 -> 反解初速（v.y 降到 V_BURST 时爆, 高度补回 V_BURST²/2g）
     const h = Math.max(20, height * (1 + (Math.random() - 0.5) * 0.16));
     const v0y = Math.sqrt(2 * SHELL_G * (h + 0.42));
@@ -270,8 +427,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     const head = headCursor;
     headCursor = (headCursor + 1) % HEAD_MAX;
     shells.push(aim
-      ? { p, v, kind, color, head, acc: 0, T: asc, p0: p.clone(), aid: aim.aid ?? null }
-      : { p, v, kind, color, head, acc: 0, T: 0 });
+      ? { p, v, kind, color, head, acc: 0, T: asc, p0: p.clone(), aid: aim.aid ?? null, recipe, ci }
+      : { p, v, kind, color, head, acc: 0, T: 0, v0y: v.y, recipe, ci });
     // 升空声: 管口闷响 + 连续哨音。哨音响到炸点为止, 时长 = 实际升空时间（与壳体积分同口径）;
     // endDist = 炸点到听者的距离, 哨音收尾落在「炸点时刻 + 炸点声延迟」
     if (audio) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist });
@@ -359,17 +516,135 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     kill(i);
   }
 
+  // ---------- 新花型 (v2.1) ----------
+  // 口径 k = 炸点到相机的距离 / REF_D: 速度、重力 ×k, 数量 ×√k —— 屏幕上的大小与第 0 期标定的 140 米机位一致。
+  // 配方里的 px 尺寸按炸点距离换算成 aSize（与星体着色器同式）; 余烬的 aSize = 星体 aSize × kSize, 随同一个口径缩放
+  function burstRecipe(sh) {
+    const R = RECIPES[sh.recipe];
+    const d = camera ? Math.max(1, camera.position.distanceTo(sh.p)) : REF_D;
+    const k = Math.max(CAL_MIN, Math.min(CAL_MAX, d / REF_D));
+    // 配方里的 px 是定调画布 (半高 REF_US) 上的 CSS 像素: aSize / 珠距按炸点距离换算, 与当前画布无关 ——
+    // 着色器按当前 uScale 投影, 窗口变大一倍这些像素也大一倍, 对应的角度不变。
+    // dm = 取尺寸用的距离: 近于 70m 不再缩 (缩下去会撞着色器的近处上限, 被压成又小又暗的针尖; 停在 70m 的尺寸上才会顶着上限变亮)
+    const dm = Math.max(d, CAL_MIN * REF_D);
+    const ds = Math.max(d, SPACE_D);   // 珠距的截止距离更近: 近处的尾迹排得更密, 叶瓣才连得成绒 (代价是余烬多几成)
+    const px = (v) => v * dm / REF_US;
+    const space = (sp) => Math.max(MIN_SPACE, sp * ds / REF_US);   // 屏幕珠距 → 米
+    const col = hexCol(R.col ?? R.cols[sh.ci % R.cols.length]);
+    const n = Math.round(R.n * Math.sqrt(k));
+    const T = R.trail && {
+      life: R.trail.life, kSize: R.trail.px / R.px, boost: R.trail.eb, col: R.trail.col ? hexCol(R.trail.col) : col,
+      g: (R.trail.g ?? 0.5) * k, drag: R.trail.drag ?? 1.5,
+    };
+    const head = px(R.px);
+    if (sh.recipe === "strobe") {
+      // 闪星: 直接以闪星模式出生, 白 85% / 红 10% / 绿 5%
+      const S = { freq: R.freq, duty: R.duty };
+      for (let i = 0; i < n; i++) {
+        sphereDir(_dir);
+        const u = Math.random();
+        _c.copy(hexCol(u < 0.85 ? "#FFFFFF" : u < 0.95 ? "#FF3B2E" : "#8CFF4A"));
+        spawn(sh.p, _dir.multiplyScalar(rr(R.sp) * k), _c, rr(R.life), px(R.px[0] + Math.random() * (R.px[1] - R.px[0])),
+          { mode: 2, drag: R.drag, g: R.g * k, boost: R.boost * (0.8 + Math.random() * 0.4), strobe: S, delay: 0.2 });
+      }
+    } else if (sh.recipe === "rain") {
+      // 雨帘: 横向低速散开, 重力把星体加速到终速 28 m/s, 边落边留珠串
+      for (let i = 0; i < n; i++) {
+        const ph = Math.random() * Math.PI * 2, sp = rr(R.sp) * k;
+        _v.set(Math.cos(ph) * sp, rr(R.up) * k, Math.sin(ph) * sp);
+        spawn(sh.p, _v, col, rr(R.life), head,
+          { mode: 1, drag: R.drag, g: R.g * k, boost: R.boost * (0.85 + Math.random() * 0.3), trail: T, rate: 14 * k / space(R.trail.sp) });
+      }
+    } else {
+      // 金椰 / 彩叶: 朝上的锥形叶瓣; 银冠: 全球面均匀的线
+      const cone = R.cone * Math.PI / 180;
+      const S = R.strobe && { freq: R.strobe.freq, duty: R.strobe.duty, life: R.strobe.life, g: R.strobe.g * k, boost: R.strobe.boost, kSize: R.strobe.px / R.px, col: hexCol(R.strobe.col) };
+      const G = R.glow && { every: R.glow.every, kSize: R.glow.px / R.px, boost: R.glow.eb, life: R.glow.life, col: hexCol(R.glow.col) };
+      const RN = R.rain && { from: R.rain.from, rate: R.rain.rate, life: R.rain.life, kSize: R.rain.px / R.px, boost: R.rain.eb, col: hexCol(R.rain.col), g: R.rain.g * k };
+      for (let i = 0; i < n; i++) {
+        if (cone) coneDir(cone, _dir); else sphereDir(_dir);
+        const sp = rr(R.sp) * k;
+        spawn(sh.p, _dir.multiplyScalar(sp), col, rr(R.life), head,
+          { mode: 1, drag: R.drag, g: R.g * k, boost: R.boost * (0.85 + Math.random() * 0.3),
+            trail: T, rate: sp / space(R.trail.sp), glow: G, rain: RN, strobe: S });
+      }
+    }
+    flashFrame(sh.p, 3, px(40));
+  }
+
   function burstShell(sh) {
-    onBurst?.({ kind: sh.kind, x: sh.p.x, y: sh.p.y, z: sh.p.z, t: now, aimed: sh.T > 0, aid: sh.aid }); // 取证钩子
+    const R = sh.recipe ? RECIPES[sh.recipe] : null;
+    onBurst?.({ kind: sh.kind, x: sh.p.x, y: sh.p.y, z: sh.p.z, t: now, aimed: sh.T > 0, aid: sh.aid, recipe: R ? sh.recipe : null }); // 取证钩子
     kill(sh.head);
-    if (sh.kind === "A") burstPeony(sh);
+    if (R) burstRecipe(sh);
+    else if (sh.kind === "A") burstPeony(sh);
     else if (sh.kind === "B") burstWillow(sh);
     else burstCrossette(sh);
     flash.position.copy(sh.p);
-    flash.color.copy(sh.color);
-    flash.intensity = (sh.kind === "A" ? 60 : sh.kind === "B" ? 38 : 50) * bright;
-    // 爆裂声: 声延迟 / 距离衰减 / 空气吸声 / 声像由播放引擎按炸点位置处理
-    audio?.fireworkBurst(sh.kind, acoustics(sh.p));
+    flash.color.copy(R ? hexCol(R.col ?? R.cols[sh.ci % R.cols.length]) : sh.color);
+    flash.intensity = (R ? R.flash : sh.kind === "A" ? 60 : sh.kind === "B" ? 38 : 50) * bright;
+    // 爆裂声: 声延迟 / 距离衰减 / 空气吸声 / 声像由播放引擎按炸点位置处理（新花型借用最接近的原有音色）
+    audio?.fireworkBurst(R ? R.sound : sh.kind, acoustics(sh.p));
+  }
+
+  // ---------- 星体模式 1 / 2 的每帧行为 ----------
+  // 模式 1: 带尾迹的星体。按频率在原地掉余烬（尾迹 / 叶瓣柔光 / 金雨）; 寿命走完 → 有后段样式就转闪星, 否则熄灭
+  function trailStar(i, i3, dt) {
+    if (life[i] <= 0) {
+      const S = sStyA[i];
+      if (!S) { kill(i); return; }
+      modeA[i] = 2; tStyA[i] = gStyA[i] = rStyA[i] = null;
+      life[i] = life0[i] = rr(S.life);
+      gravA[i] = S.g; dLvA[i] = dragLv(0.7); sizeA[i] *= S.kSize;
+      base[i3] = S.col.r * S.boost; base[i3 + 1] = S.col.g * S.boost; base[i3 + 2] = S.col.b * S.boost;
+      sFreqA[i] = rr(S.freq); sT0A[i] = now; phA[i] = Math.random();
+      return;
+    }
+    vel[i3 + 1] -= gravA[i] * dt;
+    const k = dk[dLvA[i]];
+    vel[i3] *= k; vel[i3 + 1] *= k; vel[i3 + 2] *= k;
+    pos[i3] += vel[i3] * dt; pos[i3 + 1] += vel[i3 + 1] * dt; pos[i3 + 2] += vel[i3 + 2] * dt;
+    const fr = life[i] / life0[i];
+    const T = tStyA[i];
+    if (T) {
+      const G = gStyA[i], RN = rStyA[i], sz = sizeA[i];
+      tAccA[i] += tRateA[i] * dt;
+      while (tAccA[i] >= 1) {
+        tAccA[i] -= 1;
+        ember(pos[i3] + (Math.random() - 0.5) * 0.2, pos[i3 + 1] + (Math.random() - 0.5) * 0.2, pos[i3 + 2] + (Math.random() - 0.5) * 0.2,
+          vel[i3] * 0.03 + (Math.random() - 0.5) * 0.5, vel[i3 + 1] * 0.03 + (Math.random() - 0.5) * 0.5, vel[i3 + 2] * 0.03 + (Math.random() - 0.5) * 0.5,
+          T.col, T.boost, T.life, sz * T.kSize, T.g, T.drag);
+        if (G && ++gCntA[i] % G.every === 0) {
+          ember(pos[i3], pos[i3 + 1], pos[i3 + 2], vel[i3] * 0.03, vel[i3 + 1] * 0.03, vel[i3 + 2] * 0.03, G.col, G.boost, G.life, sz * G.kSize, 0.4, 1.5);
+        }
+      }
+      if (RN && fr < RN.from) {
+        rAccA[i] += RN.rate * dt;
+        while (rAccA[i] >= 1) {
+          rAccA[i] -= 1;
+          ember(pos[i3], pos[i3 + 1], pos[i3 + 2], (Math.random() - 0.5) * 0.8, -0.5 - Math.random(), (Math.random() - 0.5) * 0.8,
+            RN.col, RN.boost, RN.life, sz * RN.kSize, RN.g, 0.8);
+        }
+      }
+    }
+    const f = Math.min(1, fr / 0.15) * bright;   // 只在寿命末段 15% 熄灭, 全程保持亮度
+    colA[i3] = base[i3] * f; colA[i3 + 1] = base[i3 + 1] * f; colA[i3 + 2] = base[i3 + 2] * f;
+  }
+
+  // 模式 2: 闪星。方波式明灭（每颗频率 / 相位不同）, 随风慢漂; 开始明灭之前全亮, 寿命末段 25% 渐隐
+  function strobeStar(i, i3, dt) {
+    if (life[i] <= 0) { kill(i); return; }
+    vel[i3 + 1] -= gravA[i] * dt;
+    const k = dk[dLvA[i]];
+    vel[i3] *= k; vel[i3 + 1] *= k; vel[i3 + 2] *= k;
+    pos[i3] += (vel[i3] + WIND.x) * dt; pos[i3 + 1] += (vel[i3 + 1] + WIND.y) * dt; pos[i3 + 2] += (vel[i3 + 2] + WIND.z) * dt;
+    let f = 1;
+    if (now >= sT0A[i]) {
+      const ph = (now - sT0A[i]) * sFreqA[i] + phA[i];
+      f = (ph - Math.floor(ph) < sStyA[i].duty ? 1 : 0.04) * Math.min(1, life[i] / life0[i] / 0.25);
+    }
+    f *= bright;
+    colA[i3] = base[i3] * f; colA[i3 + 1] = base[i3 + 1] * f; colA[i3 + 2] = base[i3 + 2] * f;
   }
 
   // ---------- 编排 ----------
@@ -381,16 +656,22 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     salutesQueued++;
   }
 
+  // 常规秀 / 终曲的一发: 按占比抽新花型, 没抽到就用发射架自己的型号
+  function queueShell(at, lid, mix) {
+    const recipe = Math.random() < mix ? pickRecipe() : null;
+    pending.push(recipe ? { at, lid, recipe } : { at, lid });
+  }
+
   function scheduleShow() {
-    if (!launchers.length) return;
+    if (blocked() || !launchers.length) return;
     showCount++;
     if (showCount % 4 === 0) {
       // 终曲: 全部发射架 × 两波错落, 收尾每处地标炸点各一发
       let t = 0.2;
       for (let w = 0; w < 2; w++) {
         for (let i = 0; i < launchers.length; i++) {
-          pending.push({ at: t, lid: i });
-          if (Math.random() < 0.5) pending.push({ at: t + 0.25 + Math.random() * 0.3, lid: i });
+          queueShell(t, i, NEW_MIX_FINALE);
+          if (Math.random() < 0.5) queueShell(t + 0.25 + Math.random() * 0.3, i, NEW_MIX_FINALE);
           t += 0.3 + Math.random() * 0.4;
         }
       }
@@ -404,8 +685,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       }
       let t = 0.1;
       for (const i of idx.slice(0, 2 + ((Math.random() * 2) | 0))) {
-        pending.push({ at: t, lid: i });
-        if (Math.random() < 0.6) pending.push({ at: t + 0.3 + Math.random() * 0.4, lid: i });
+        queueShell(t, i, NEW_MIX);
+        if (Math.random() < 0.6) queueShell(t + 0.3 + Math.random() * 0.4, i, NEW_MIX);
         t += 0.5 + Math.random() * 0.7;
       }
       // 一半概率补一发地标礼花: 没人在顶上时, 地面也看得到地标烟花
@@ -415,9 +696,9 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     }
   }
 
-  // F 点射: 单发, 每台独立 0.6s 装填
+  // F 点射: 单发, 每台独立 0.6s 装填（「普通烟花」关着或大秀放映中: 拒绝, 不入列）
   function fire(lid) {
-    if (now < cdUntil[lid] || !launchers[lid]) return false;
+    if (blocked() || now < cdUntil[lid] || !launchers[lid]) return false;
     cdUntil[lid] = now + 0.6;
     pending.push({ at: 0.02, lid });
     return true;
@@ -447,7 +728,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
 
   // 朝炸点打一发（0.02s 后出膛）。返回是否已入列; 开关关闭 / 炸点或发射架缺失时为 false
   function salute(aid) {
-    const a = saluteOn ? anchorById(aid) : null;
+    const a = !blocked() && saluteOn ? anchorById(aid) : null;
     const f = flightOf(a);
     if (!f) return false;
     pending.push({ at: 0.02, lid: a.lid, aim: { ...f, aid } });
@@ -462,8 +743,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
 
   function update(dt, elapsed) {
     now = elapsed;
-    // 自动秀调度
-    if (period > 0 && elapsed >= nextShow) {
+    // 自动秀调度（「普通烟花」关着或大秀放映中不排; 重新放行时由 applySettings / setLock 重新计时, 不补放）
+    if (period > 0 && !blocked() && elapsed >= nextShow) {
       scheduleShow();
       nextShow = elapsed + period * (0.75 + Math.random() * 0.5);
     }
@@ -471,7 +752,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     for (let k = pending.length - 1; k >= 0; k--) {
       pending[k].at -= dt;
       if (pending[k].at <= 0) {
-        launchShell(pending[k].lid, pending[k].aim);
+        launchShell(pending[k].lid, pending[k].aim, pending[k].recipe);
         pending.splice(k, 1);
       }
     }
@@ -493,19 +774,22 @@ export function createFireworks(scene, { camera, audio, renderer }) {
         vy = sh.v.y;
       }
       // 彗星头（池首专用槽位, 每帧直写位置/亮度/尺寸闪烁）
+      // v2.1: 越接近顶点越亮、由暖橙转奶白（实拍视频里升空弹是近顶点才亮成一枚白胶囊）, 并掉一颗短命的大余烬当光晕
       const hi3 = sh.head * 3;
       pos[hi3] = sh.p.x; pos[hi3 + 1] = sh.p.y; pos[hi3 + 2] = sh.p.z;
       sizeA[sh.head] = 1.6 + Math.random() * 0.7;
-      const hf = 2.6 * bright * (0.85 + Math.random() * 0.5);
-      colA[hi3] = hf; colA[hi3 + 1] = hf * 0.92; colA[hi3 + 2] = hf * 0.75;
-      // 尾迹: 沿本帧运动线段插值撒星, 保证轨迹连续
+      const ramp = sh.T > 0 ? Math.min(1, sh.acc / sh.T)
+        : Math.max(0, Math.min(1, 1 - (vy - V_BURST) / ((sh.v0y ?? V_BURST * 2) - V_BURST)));
+      const hf = 2.6 * bright * (0.85 + Math.random() * 0.5) * (1 + 0.8 * ramp * ramp);
+      colA[hi3] = hf; colA[hi3 + 1] = hf * (0.92 - 0.25 * (1 - ramp)); colA[hi3 + 2] = hf * (0.75 - 0.45 * (1 - ramp));
+      if (ramp > 0.3) ember(sh.p.x, sh.p.y, sh.p.z, 0, 0, 0, _trailCol, 0.5 * ramp, 0.07, sizeA[sh.head] * 3.2, 0, 0);
+      // 尾迹: 沿本帧运动线段插值撒余烬（进余烬池）, 保证轨迹连续。余烬寿命 1.2-1.8s → 亮头身后拖着一条渐暗的金线
       const n = Math.min(4, Math.max(1, Math.round(dt * 120)));
       for (let s = 1; s <= n; s++) {
         _tp.lerpVectors(_prev, sh.p, s / (n + 1));
-        _v.set((Math.random() - 0.5) * 1.6 + sh.v.x * 0.12,
-               (Math.random() - 0.5) * 1.6 + vy * 0.12,
-               (Math.random() - 0.5) * 1.6 + sh.v.z * 0.12);
-        spawn(_tp, _v, _c.set(COL_TRAIL), 0.3 + Math.random() * 0.3, 0.45 + Math.random() * 0.25);
+        ember(_tp.x, _tp.y, _tp.z,
+          sh.v.x * 0.03 + (Math.random() - 0.5) * 0.5, vy * 0.03 + (Math.random() - 0.5) * 0.5, sh.v.z * 0.03 + (Math.random() - 0.5) * 0.5,
+          _trailCol, 2.2, 1.2 + Math.random() * 0.6, 0.45 + Math.random() * 0.25, 0.5, 1.5);
       }
       // 常规弹: 竖直速度降到 V_BURST 即爆; 定向弹: 飞满 T 秒起爆（时刻误差 ≤ 1 帧）
       if (sh.T > 0 ? sh.acc >= sh.T : vy < V_BURST) {
@@ -513,12 +797,19 @@ export function createFireworks(scene, { camera, audio, renderer }) {
         shells.splice(k, 1);
       }
     }
+    // 本帧阻尼查表: 档位 l = 阻尼率 × 20（原有粒子仍用全局 drag; 模式 1 / 2 与余烬查这张表）
+    dk[0] = 1;
+    for (let l = 1; l < DK_N; l++) dk[l] = Math.exp(-(l / 20) * dt);
     // 粒子积分 + 花型特有行为 + 淡出着色
     const drag = Math.pow(DRAG_PER_S, dt);
     for (let i = HEAD_MAX; i < MAX; i++) {
       if (life[i] <= 0) continue;
       life[i] -= dt;
       const i3 = i * 3;
+      // v2.1 带尾迹的星体 / 闪星走各自的定式; 以下是原有粒子（牡丹 / 垂柳 / 椰芯 / 点火火花 / 爆闪）, 一行没变
+      const m = modeA[i];
+      if (m === 1) { trailStar(i, i3, dt); continue; }
+      if (m === 2) { strobeStar(i, i3, dt); continue; }
       // 椰芯大火星: 飞行 splitAt 秒后二次炸裂。寿命 = splitAt + 0.05, 余命降到那 0.05s 保险余量即到点
       // （原先拿余命直接比 splitAt, 结果爆裂后 0.05s 就分裂, 与注释和音效的 0.8-1.2s 都对不上）
       if (splitA[i] > 0 && life[i] <= life0[i] - splitA[i]) { splitStar(i); continue; }
@@ -536,6 +827,25 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       colA[i3 + 2] = base[i3 + 2] * b;
       if (life[i] <= 0) kill(i);
     }
+    // 余烬池积分: 小重力 + 查表阻尼, 亮度按 (余寿/寿命)^1.25 衰减（两次开方代替 pow）
+    for (let i = 0; i < EMAX; i++) {
+      if (eLife[i] <= 0) continue;
+      eLife[i] -= dt;
+      const i3 = i * 3;
+      if (eLife[i] <= 0) {
+        eLife[i] = 0;
+        eCol[i3] = eCol[i3 + 1] = eCol[i3 + 2] = 0;
+        ePos[i3 + 1] = -9999;
+        eAlive--;
+        continue;
+      }
+      eVel[i3 + 1] -= eG[i] * dt;
+      const k = dk[eD[i]];
+      eVel[i3] *= k; eVel[i3 + 1] *= k; eVel[i3 + 2] *= k;
+      ePos[i3] += eVel[i3] * dt; ePos[i3 + 1] += eVel[i3 + 1] * dt; ePos[i3 + 2] += eVel[i3 + 2] * dt;
+      const t = eLife[i] / eLife0[i], f = t * Math.sqrt(Math.sqrt(t)) * bright;
+      eCol[i3] = eBase[i3] * f; eCol[i3 + 1] = eBase[i3 + 1] * f; eCol[i3 + 2] = eBase[i3 + 2] * f;
+    }
     if (renderer) {
       // uScale = 画布 CSS 半高: 精灵尺寸与上限都以它为基准, 同一视场角下各分辨率/缩放的火星视角大小一致
       const u = points.material.uniforms;
@@ -545,6 +855,9 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     geo.attributes.position.needsUpdate = true;
     geo.attributes.aColor.needsUpdate = true;
     geo.attributes.aSize.needsUpdate = true;
+    egeo.attributes.position.needsUpdate = true;
+    egeo.attributes.aTint.needsUpdate = true;
+    egeo.attributes.aSize.needsUpdate = true;
     flash.intensity *= Math.exp(-dt * 7);
     if (flash.intensity < 0.05) flash.intensity = 0;
     mflash.intensity *= Math.exp(-dt * 10);
@@ -553,6 +866,10 @@ export function createFireworks(scene, { camera, audio, renderer }) {
 
   function applySettings(s) {
     period = Math.max(0, s.fireworkPeriod ?? 30);
+    // 「普通烟花」总开关: 关 = 自动烟花 / F 点射 / 到顶礼花全停（在飞的照常烧完）; 重新打开后 2.5s 再排下一轮
+    const on = s.fireworkRegular !== false;
+    if (on && !regularOn) nextShow = now + 2.5;
+    regularOn = on;
     // 先除 100 再钳 0–2。旧写法 Math.min(2, Math.max(0, 值)) / 100 是先钳后除: 滑杆 5–200 一律得 0.02,
     // 亮度设置自 f2703d2 起实际失效, 火星一直按设计亮度的 2% 渲染(灰平片、从不过辉光阈值)
     bright = Math.min(2, Math.max(0, (s.fireworkBright ?? 100) / 100)) * BRIGHT_BASE;
@@ -568,6 +885,19 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     for (let i = HEAD_MAX; i < MAX; i++) if (life[i] > 0) n++;
     return n;
   }
+  // 某种模式的存活数（1 = 带尾迹的星体, 2 = 闪星; 取证用）
+  function modeCount(m) {
+    let n = 0;
+    for (let i = HEAD_MAX; i < MAX; i++) if (life[i] > 0 && modeA[i] === m) n++;
+    return n;
+  }
+
+  // 取证用: 在指定点立刻按新花型炸开一发（不经过升空; 口径按该点到相机的距离）
+  function debugBurst(recipeId, x, y, z, ci = 0) {
+    if (!RECIPES[recipeId]) return false;
+    burstShell({ p: new THREE.Vector3(x, y, z), kind: RECIPES[recipeId].sound, color: hexCol("#FFFFFF"), head: -1, acc: 0, T: 0, recipe: recipeId, ci });
+    return true;
+  }
 
   return {
     update, applySettings, fire, isReady, setLaunchers,
@@ -578,8 +908,27 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     getAnchors: () => anchors,
     lastSalute: (aid) => saluteAt[aid] ?? -1e9,          // 某炸点上一发的发射时刻
     set onBurst(fn) { onBurst = fn; },
+    // v2.1: 「普通烟花」总开关与大秀互斥
+    get regularOn() { return regularOn; },
+    blockReason: () => blocked(),                        // "" = 放行 / "off" = 普通烟花关着 / "show" = 大秀放映中
+    setLock(on) {
+      // 大秀置位: 放映期间压住普通烟花; 解除后自动秀重新计时（不立刻补一轮）
+      if (!!on === showLock) return;
+      showLock = !!on;
+      if (!showLock) nextShow = now + period * (0.75 + Math.random() * 0.5);
+    },
     // 取证辅助
     debugShow: scheduleShow,                             // 立即排一轮秀（终曲每 4 轮一次）
-    stats: () => ({ overflow, salutesQueued, alive: aliveCount(), pending: pending.length, shells: shells.length }),
+    debugBurst,                                          // 在指定点炸开一发新花型
+    debugLaunch(lid, recipeId) {                         // 从发射架打一发指定新花型 (0.02s 后出膛; 取证用, 同样受总开关约束)
+      if (blocked() || !launchers[lid] || !RECIPES[recipeId]) return false;
+      pending.push({ at: 0.02, lid, recipe: recipeId });
+      return true;
+    },
+    recipes: Object.keys(RECIPES),
+    stats: () => ({
+      overflow, salutesQueued, alive: aliveCount(), pending: pending.length, shells: shells.length,
+      stars: modeCount(1), strobes: modeCount(2), embers: eAlive, emberOverflow,
+    }),
   };
 }

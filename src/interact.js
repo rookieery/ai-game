@@ -120,6 +120,10 @@ export function createInteract({
             if (d < bestD) { bestD = d; best = i; }
           }
           if (best >= 0) {
+            // 普通烟花关着 / 大秀放映中: 只说明原因, 不出 F 键帽（按了也不会出膛）
+            const why = fireworks.blockReason?.() ?? "";
+            if (why === "off") { hud.showPrompt("普通烟花已关闭 · 可在设置里打开", ""); return; }
+            if (why === "show") { hud.showPrompt("烟花大秀进行中 · 请稍候", ""); return; }
             nearLauncher = best;
             label = fireworks.isReady(best)
               ? `${KIND_NAME[launchers[best].kind] ?? "烟花发射器"} · F 点射`

@@ -125,6 +125,7 @@ export function createHUD() {
   const pendulum = el("span", "pendulum", SVG.pendulum);
   const promptKey = keycap("E", "");
   promptKey.style.marginRight = "0";
+  const promptKeyDisp = promptKey.style.display;   // keycap() 建元素时写在内联样式上的 flex; 恢复键帽时要还原成它, 不能设成空串
   const promptText = el("span", "prompt-text", "");
   prompt.append(pendulum, promptKey, promptText);
 
@@ -162,10 +163,11 @@ export function createHUD() {
       keysBar.classList.add("show");
       setTimeout(() => keysBar.classList.add("dim"), 6000);
     },
-    // 交互提示（灵摆指向 E 键帽）
+    // 交互提示（灵摆指向 E 键帽; key 传空串 = 纯说明, 不出键帽）
     showPrompt(text, key = "E") {
       if (promptText.textContent === text && prompt.classList.contains("show")) return;
       promptKey.querySelector(".keycap").textContent = key;
+      promptKey.style.display = key ? promptKeyDisp : "none";
       promptText.textContent = text;
       prompt.classList.add("show");
     },
