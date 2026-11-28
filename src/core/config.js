@@ -58,6 +58,8 @@ export const SETTINGS_GROUPS = [
     items: [
       // v2.1 (2026-11-28): 普通烟花总开关 —— 自动烟花 / F 点射 / 到顶礼花一起停, 在飞的弹照常烧完; 大秀放映期间自动压住, 两边不同时放
       { key: "fireworkRegular", label: "普通烟花", type: "switch", def: true, fmt: (v) => (v ? "开" : "关") },
+      // v2.2 (2026-11-28): 塔顶大秀每波的发数。环廊上按 F 触发时才读取 —— 调完下一场生效, 正在放的那场不变
+      { key: "fireworkShowDensity", label: "大秀密度", min: 50, max: 200, step: 10, def: 150, fmt: pct },
       { key: "fireworkPeriod", label: "自动烟花间隔", min: 10, max: 120, step: 5, def: 30, fmt: (v) => `${v} 秒/轮` },
       { key: "fireworkBright", label: "烟花亮度", min: 0, max: 200, step: 5, def: 100, fmt: pct }, // 粒子亮度 + 爆裂闪光联动
       { key: "fireworkHeight", label: "地面炸点高度", min: 25, max: 90, step: 5, def: 55, fmt: (v) => `${v} 米` }, // 地面各站的炸点海拔; 壳体初速按 v0y=√(2gh) 反解

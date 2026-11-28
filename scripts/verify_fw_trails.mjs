@@ -285,7 +285,8 @@ if (ONLY.has("E")) {
     window.__headTimer = setInterval(() => {
       const c = pts.geometry.attributes.aColor.array, p = pts.geometry.attributes.position.array;
       let best = -1, bv = 0;
-      for (let i = 0; i < 16; i++) { const v = c[i * 3] + c[i * 3 + 1] + c[i * 3 + 2]; if (v > bv) { bv = v; best = i; } }
+      const HM = window.__game.fireworks.headMax ?? 16;   // 亮头槽数 (v2.2 首版 32, 加「大秀密度」后 64)
+      for (let i = 0; i < HM; i++) { const v = c[i * 3] + c[i * 3 + 1] + c[i * 3 + 2]; if (v > bv) { bv = v; best = i; } }
       if (best >= 0) window.__heads.push({ r: c[best * 3], g: c[best * 3 + 1], b: c[best * 3 + 2], y: p[best * 3 + 1], emb: window.__game.fireworks.stats().embers });
     }, 20);
   });
@@ -337,7 +338,7 @@ if (ONLY.has("F")) {
     const f = fstat(fin.dt);
     const recs = await p2.evaluate((m0) => window.__ev.slice(m0).filter((e) => e.recipe).map((e) => e.recipe), m0);
     check(`F1 终曲 (${name}机位) 两池都不溢出: 星体池 overflow 不变, 余烬池 emberOverflow = 0`,
-      st.overflow === before.overflow && st.emberOverflow === 0, `峰值 星体 ${fin.maxAlive} / 10240, 余烬 ${fin.maxEmb} / 65536; 终曲新花型 ${recs.length} 发`);
+      st.overflow === before.overflow && st.emberOverflow === 0, `峰值 星体 ${fin.maxAlive} / ${st.poolMax}, 余烬 ${fin.maxEmb} / ${st.emberMax}; 终曲新花型 ${recs.length} 发`);
     check(`F2 ${name}机位 4K@150% 终曲帧率 (含新花型): 平均帧间隔 ≤ 空闲 + 8ms`, recs.length >= 1 && f.avg <= idle.avg + 8,
       `空闲 avg ${idle.avg.toFixed(2)}ms → 终曲 avg ${f.avg.toFixed(2)}ms ≈ ${(1000 / f.avg).toFixed(0)} fps (p95 ${f.p95.toFixed(2)}, max ${f.max.toFixed(2)}; 截图那一帧会计入 max); 新花型 ${recs.join(",") || "无"}`);
     await dry();

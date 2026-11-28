@@ -506,7 +506,7 @@ if (ONLY.has("F")) {
   const st = await p2.evaluate(() => window.__game.fireworks.stats());
   const f = fstat(fin.dt);
   check("F1 终曲粒子池不溢出 (overflow 增量 = 0), 终曲自己入列 3 发礼花", st.overflow === before.overflow && st.salutesQueued - before.salutesQueued === 3,
-    `峰值并发 ${fin.maxAlive} / 10240, overflow ${st.overflow}, 终曲礼花 ${st.salutesQueued - before.salutesQueued} 发`);
+    `峰值并发 ${fin.maxAlive} / ${st.poolMax}, overflow ${st.overflow}, 终曲礼花 ${st.salutesQueued - before.salutesQueued} 发`);
   check("F2 4K@150% 终曲帧率: 平均帧间隔 ≤ 空闲 + 8ms", f.avg <= idle.avg + 8,
     `空闲 avg ${idle.avg.toFixed(1)}ms (p95 ${idle.p95.toFixed(1)}) → 终曲 avg ${f.avg.toFixed(1)}ms ≈ ${(1000 / f.avg).toFixed(0)} fps (p95 ${f.p95.toFixed(1)}, max ${f.max.toFixed(1)}; 截图那一帧会计入 max)`);
   await p2.context().close();

@@ -1,9 +1,9 @@
-// 交互系统：距离检测 -> 灵摆提示 -> E 触发（登舱 / 上马 / 打卡收集 / 缠魂塔升降梯）+ F 烟花发射器
+// 交互系统：距离检测 -> 灵摆提示 -> E 触发（登舱 / 上马 / 打卡收集 / 缠魂塔升降梯）+ F 烟花发射器 / 塔顶烟花大秀
 import { KIND_NAME } from "./fx/fireworks.js";
 import { STATION } from "./player/controller.js";
 
 export function createInteract({
-  input, player, park, hud, getState, onBoard, onBoardCarousel, onCollect, audio, fireworks,
+  input, player, park, hud, getState, onBoard, onBoardCarousel, onCollect, audio, fireworks, fwShow,
   coaster, coasterGate, onOpenGate, onBoardCoaster, tower, carousel, ferris,
 }) {
   // 显灵木马平台 (45,-18) r8.0: 台面上 (y≈0.62) 靠近中柱侧 r<7.6 出提示
@@ -14,6 +14,7 @@ export function createInteract({
   const collected = new Set();
   let active = null; // { label, run }
   let nearLauncher = -1; // 就近发射器下标, -1 = 无
+  let showArmed = false; // 此刻按 F 会点燃塔顶烟花大秀（「点燃烟花大秀」的提示正显示着）
 
   const dist2 = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
 
@@ -36,6 +37,7 @@ export function createInteract({
     collectedCount: () => collected.size,
     poiTotal: () => pois.length,
     nearLauncher: () => nearLauncher,
+    showArmed: () => showArmed,
     debugCollect(n) {
       for (const p of pois) {
         if (collected.size >= n) break;
@@ -47,11 +49,13 @@ export function createInteract({
         hud.hidePrompt();
         active = null;
         nearLauncher = -1;
+        showArmed = false;
         return;
       }
       const p = player.pos;
       active = null;
       nearLauncher = -1;
+      showArmed = false;
       let label = "";
 
       // M4 座位登车: 站台上靠近停靠头车车长位 (列车 dwell 停靠且无乘坐会话)
@@ -129,6 +133,15 @@ export function createInteract({
               ? `${KIND_NAME[launchers[best].kind] ?? "烟花发射器"} · F 点射`
               : "烟花装填中…";
             hud.showPrompt(label, "F");
+            return;
+          }
+        }
+        // 塔顶烟花大秀 (v2.2): 站在环廊上、上面没有别的 E 提示时出「点燃烟花大秀」(F); 清场 / 收尾中只说明状态, 不出键帽
+        if (!active && fwShow) {
+          const s = fwShow.prompt();
+          if (s) {
+            showArmed = s.key !== "";
+            hud.showPrompt(s.label, s.key);
             return;
           }
         }

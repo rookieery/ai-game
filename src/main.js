@@ -15,6 +15,7 @@ import { createPostFX } from "./fx/postfx.js";
 import { createMist } from "./fx/mist.js";
 import { createFireworks } from "./fx/fireworks.js";
 import { createFireworkDirector } from "./fx/fw_director.js";
+import { createFireworkShow } from "./fx/fw_show.js";
 import { createWisps } from "./fx/wisps.js";
 import { createWind } from "./fx/wind.js";
 import { createHUD } from "./ui/hud.js";
@@ -44,6 +45,7 @@ let coaster = null;
 let coasterGate = null;
 let tower = null;
 let fwDirector = null;
+let fwShow = null;
 let interact = null;
 let wind = null;
 let entered = false;
@@ -63,6 +65,7 @@ function applyAllSettings() {
   mist.applySettings(settings.values);
   postfx.applySettings(settings.values);
   fireworks.applySettings(settings.values);
+  fwShow?.applySettings(settings.values); // 塔顶大秀密度 (fwShow 在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
   if (ferris) ferris.applySettings(settings.values);
@@ -204,9 +207,12 @@ async function boot() {
 
   // 交互
   let camMode = "pov"; // M4 过山车乘坐视角: pov | chase
+  // 塔顶烟花大秀 (v2.2): 站上缠魂塔环廊按 F 触发; 交互层每帧问它出不出提示 (要在 createInteract 之前建好)
+  fwShow = createFireworkShow({ fireworks, player, park, camera, hud, getState: () => game.state });
+  fwShow.applySettings(settings.values); // 恢复持久化的「大秀密度」(applyAllSettings 初次执行时 fwShow 还没建)
   interact = createInteract({
     input, hud, audio,
-    player, park, fireworks,
+    player, park, fireworks, fwShow,
     coaster, coasterGate, tower, carousel, ferris,
     getState: () => game.state,
     onOpenGate() {
@@ -298,11 +304,12 @@ async function boot() {
     });
   });
 
-  // 烟花发射器：靠近时按 F 单发点射（interact.update 提供就近判定与提示）
+  // 烟花发射器：靠近时按 F 单发点射（interact.update 提供就近判定与提示）; 缠魂塔环廊上按 F 点燃大秀
   input.onPress("KeyF", () => {
     if (game.state !== "walk") return;
     const lid = interact.nearLauncher();
     if (lid >= 0) fireworks.fire(lid);
+    else if (interact.showArmed()) fwShow.trigger();
   });
 
   // M4: V 键切换过山车乘坐视角 (POV ↔ 第三人称追逐; 切换重置阻尼起点与视线偏移防甩镜)
@@ -379,6 +386,8 @@ async function boot() {
   // 排在玩家更新之后 (读的是本帧的脚高/乘坐状态); 礼花入列后在下一帧 fireworks.update 出膛
   fwDirector = createFireworkDirector({ fireworks, player, ferris, coaster, park, getState: () => game.state });
   updates.push(fwDirector);
+  // 塔顶大秀: 排在最后。它每帧读壳体 / 星体 / 余烬数判断清场与收尾, 读的是本帧 fireworks.update 之后的值
+  updates.push(fwShow);
 
   game.state = "loading";
 }
@@ -417,6 +426,7 @@ window.__game = {
   get audio() { return audio; },
   get fireworks() { return fireworks; },
   get fwDirector() { return fwDirector; },
+  get fwShow() { return fwShow; },
   get camera() { return camera; },
   renderer,
   scene,
