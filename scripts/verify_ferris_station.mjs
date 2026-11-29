@@ -71,7 +71,10 @@ const prompt = () => page.evaluate(() => {
   return { shown: !!pe && pe.classList.contains("show"), text: pe?.querySelector(".prompt-text")?.textContent.trim() ?? "", key: pe?.querySelector(".keycap")?.textContent.trim() ?? "" };
 });
 const fw = () => page.evaluate(() => { const f = window.__game.ferris; return { docked: f.isDocked(), open01: +f.gateOpen01().toFixed(3), passable: f.gatePassable }; });
-const waitOpen = () => page.waitForFunction(() => window.__game.ferris.gateOpen01() >= 0.999, { timeout: 12000 });
+// 等到恰好全开 (=== 1), 不是 ≥ 0.999: 闸门按帧线性走 (每帧 +dt / 1.1 秒), 最后一帧才钳到 1 —— 逐帧实测 6 次开闸里约 2 次
+// 有一帧停在 [0.999, 1), 那一帧读 toFixed(3) 是 0.999。原先等 ≥ 0.999, 紧接着的「open01 === 1」会在读数前恰好没赶上新帧时误判
+// (2026-11-29 的回归批处理里「下乘落回站台后闸重新打开」就这样失败过一次, 单跑 3/3 过)
+const waitOpen = () => page.waitForFunction(() => window.__game.ferris.gateOpen01() === 1, { timeout: 12000 });
 // 离开站台 (轮自转、闸关) / 上站台 (吸附到位、闸开)
 const goGround = async (x = 0, z = 40) => {
   await pose(x, z, 0, 0);
