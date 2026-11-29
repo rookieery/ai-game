@@ -5,7 +5,8 @@
 //   C 亮区跟着燃料走  (把时钟定格到指定年龄, 拍「有 / 无」一对图做像素采样) 整朵: 枝头全亮 → 全熄只剩烟 → 消失, 炸点先亮后灭;
 //                 亮线只在枝头身后 0.4 秒内走过的那一段、烟不领先于枝头 (枝头还没走到的地方没有烟、走过的有烟) —— 这两条按单根枝条的规则验,
 //                 用左右分开的两根枝条; 枝头熄后烟变淡、再一起消失
-//   D 大秀与轮换  齐放时七彩雨帘占中远层四到六成; 200% 密度整场枝条池不溢出、放完散尽; 常规轮换里有它、没有彩叶
+//   D 大秀与轮换  齐放时七彩雨帘是仰角中层的主角 (大秀布局 v2.2.1: 齐放波按仰角分下 / 中 / 上三层, 中层里占 ≥ 80%, 下层 / 上层没有它);
+//                 200% 密度整场枝条池不溢出、放完散尽; 常规轮换里有它、没有彩叶
 //   E 性能与层序  4K@150% 200% 密度: 显卡开销 (烟 / 亮线与枝头) 与帧间隔 (和同一场但不画雨帘对比); 雾画在星空之上、枝头画在雾之上
 //   F 截图        塔顶大秀六个时刻 + 七色一排 + 地面看终曲
 // 用法: GAME_URL=http://127.0.0.1:8767 node scripts/verify_fw_curtain.mjs [输出目录]   (需 dev 服务器在跑)
@@ -469,6 +470,8 @@ if (ONLY.has("D")) {
     const p = g.fwShow.state.plan;
     out.total = p.length;
     for (const layer of ["near", "mid", "far"]) { const l = p.filter((c) => c.layer === layer); out[layer] = { cu: l.filter((c) => c.recipe === "curtain").length, n: l.length }; }
+    // 齐放波里按仰角分的三层 (tier 0 下 / 1 中 / 2 上, 只算园外的弹): 大秀布局 v2.2.1 起七彩雨帘集中在中层
+    out.tiers = [0, 1, 2].map((t) => { const l = p.filter((c) => c.wave >= 5 && c.tier === t); return { cu: l.filter((c) => c.recipe === "curtain").length, n: l.length }; });
     out.early = p.filter((c) => c.t < 5 && c.layer !== "near").every((c) => c.recipe === "palm");   // 前 5 秒仍是金椰独奏
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const t0 = performance.now();
@@ -491,9 +494,9 @@ if (ONLY.has("D")) {
     return out;
   }, density);
   const d1 = await show(150);
-  const mf = d1.mid.cu + d1.far.cu, mfN = d1.mid.n + d1.far.n;
-  check(`D1 大秀 150%: 脚本 186 发全部出膛; 齐放时七彩雨帘在中远层占四到六成 (中 ${d1.mid.cu}/${d1.mid.n}、远 ${d1.far.cu}/${d1.far.n} = ${Math.round((100 * mf) / mfN)}%), 近层也有 (${d1.near.cu}/${d1.near.n}); 前 5 秒仍是金椰独奏`,
-    d1.total === 186 && d1.phase === "idle" && d1.launched === 186 && mf / mfN >= 0.4 && mf / mfN <= 0.6 && d1.near.cu >= 1 && d1.early,
+  const mf = d1.mid.cu + d1.far.cu, mfN = d1.mid.n + d1.far.n, [lo, mid, hi] = d1.tiers;
+  check(`D1 大秀 150%: 脚本 186 发全部出膛; 齐放时七彩雨帘是仰角中层的主角 (齐放波里中层的园外弹 ${mid.cu}/${mid.n} = ${Math.round((100 * mid.cu) / mid.n)}%, ≥ 80%; 下层 ${lo.cu}/${lo.n}、上层 ${hi.cu}/${hi.n} 里没有它); 整场园外弹里占两成五到四成 (中纵深 ${d1.mid.cu}/${d1.mid.n}、远纵深 ${d1.far.cu}/${d1.far.n} = ${Math.round((100 * mf) / mfN)}%); 近层也有 (${d1.near.cu}/${d1.near.n}); 前 5 秒仍是金椰独奏`,
+    d1.total === 186 && d1.phase === "idle" && d1.launched === 186 && mid.n >= 20 && mid.cu / mid.n >= 0.8 && lo.cu === 0 && hi.cu === 0 && mf / mfN >= 0.25 && mf / mfN <= 0.4 && d1.near.cu >= 1 && d1.early,
     `出膛 ${d1.launched}/${d1.total}; 出现过的颜色 ${d1.colors.length} 种; 枝条峰值 ${d1.peak}/${d1.cap}, 溢出 ${d1.overflowMax}`);
   const d2 = await show(200);
   check(`D2 大秀 200% 密度: 232 发全部出膛, 枝条池不溢出 (峰值 ${d2.peak} / ${d2.cap}), 七种颜色出现 ≥ 5 种 (${d2.colors.length}), 放完后残烟 ${d2.drainS} 秒内散尽`,
