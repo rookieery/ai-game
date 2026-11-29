@@ -104,9 +104,20 @@ check("A4 爆裂声在升空后 ascent 秒触发 (±0.12s), 声像同侧",
   !!bc.t && near(bc.t - lc.t, lc.ascent, 0.12) && bc.pan > 0.35 && bc.kind === "C",
   `Δt=${(bc.t - lc.t).toFixed(3)}s  burst pan ${bc.pan?.toFixed(3)}  dist ${bc.dist?.toFixed(1)}m`);
 const crackDt = crackC.map((e) => e.t - bc.t);
-check("A5 火星分裂脆响落在爆裂后 0.8-1.2s, 各带自己的声像",
-  crackC.length > 0 && crackDt.every((d) => d >= 0.79 && d <= 1.21) && crackC.every((e) => e.pan > 0.3),
-  `Δt ${Math.min(...crackDt).toFixed(2)}–${Math.max(...crackDt).toFixed(2)}s  pan ${Math.min(...crackC.map((e) => e.pan)).toFixed(2)}–${Math.max(...crackC.map((e) => e.pan)).toFixed(2)}`);
+// 判据按大火星自己的运动范围来 (fireworks.js burstCrossette / splitStar), 不卡声像的绝对下限:
+//   时间: 每颗飞 splitAt = 0.8–1.2s 才分裂, 但按墙钟量会有不到一帧的偏差 —— 大火星在爆裂那一帧出生 (壳体循环在前), 同一帧的星体循环里
+//         就先扣了一次寿命; 每帧又是先扣寿命再判到点 → 分裂可以比 splitAt 早不到一帧 (不会晚), 时间戳还按音频块 (约 3ms) 走。
+//         判据两侧各放宽一帧 (40ms, 约合 25Hz 的帧): 原先写 0.79–1.21, 144Hz 下两侧都只剩几毫秒余量, 遇到一个长帧就挂
+//         (下限在 2026-11-29 连跑 14 遍里挂过一遍, 实测 0.78x; 60Hz 的机器上更是常挂)
+//   声像: 大火星以 9–13 m/s 朝随机方向飞, 阻尼 0.6/秒 → 离爆裂点最多 13 × (1 − 0.6^1.2) / ln(1/0.6) ≈ 11.7m; 每次脆响按火星当时的位置算声像 ——
+//         都在爆裂点那一侧、横向散开不超过这段飞行距离, 声像彼此不同 (跨度 ≥ 0.03; 16–20 颗随机散开, 实测跨度 0.11–0.22)。
+//         「彼此不同」要直接比声像, 别比换算成米的横向偏移: 每颗火星到相机的距离本来就不同, 同一个声像配不同距离也会算出不同的米数
+//         (原先要求每颗 pan > 0.3: 爆裂点自己的声像各遍在 0.37–0.50 之间, 火星散开后最靠中的一颗能到 0.29, 约两三成的遍数会挂)
+const latOf = (e) => (e.pan / 0.85) * e.dist;   // 事件位置在相机右方多少米 (与 acoustics 同口径: pan = 0.85 × 横向偏移 / 距离)
+const crackPans = crackC.map((e) => e.pan), crackLat = crackC.map(latOf), burstLat = latOf(bc), panSpread = Math.max(...crackPans) - Math.min(...crackPans);
+check("A5 火星分裂脆响落在爆裂后 0.8-1.2s (两侧各允许一帧的偏差), 各带自己的声像 (按火星自己的位置: 与爆裂点同侧, 横向散开 ≤ 12m, 声像跨度 ≥ 0.03)",
+  crackC.length > 0 && crackDt.every((d) => d >= 0.76 && d <= 1.24) && crackLat.every((v) => v > 0 && Math.abs(v - burstLat) <= 12) && panSpread >= 0.03,
+  `Δt ${Math.min(...crackDt).toFixed(2)}–${Math.max(...crackDt).toFixed(2)}s  pan ${Math.min(...crackPans).toFixed(2)}–${Math.max(...crackPans).toFixed(2)}  离爆裂点横向 ${(Math.min(...crackLat) - burstLat).toFixed(1)}…${(Math.max(...crackLat) - burstLat).toFixed(1)}m`);
 
 const expA = await expect(iA);
 await clearLog();
@@ -131,7 +142,9 @@ const ascAt = async (h) => {
 };
 const asc90 = await ascAt(90), asc25 = await ascAt(25);
 await store("fireworkHeight", 55);
-check("B 炸点高度 90m / 25m → 哨音时长 ≈ 4.6s / 2.3s", asc90 > 4.4 && asc90 < 4.8 && asc25 > 2.15 && asc25 < 2.4,
+// 哨音时长 = (√(2·g·(h + 0.42)) − V_BURST) / g (g = 7.5, V_BURST = 2.5), 而壳体炸高每发带 ±8% 的自然变化 (fireworks.js launchFrom):
+// 90m → 4.38–4.77s, 25m → 2.17–2.37s。判据要罩住整个自然范围 —— 原先 90m 的下限写 4.4, 比自然范围的下端还高, 约 5% 的遍数会挂
+check("B 炸点高度 90m / 25m → 哨音时长 ≈ 4.6s / 2.3s (罩住炸高 ±8% 的自然范围)", asc90 > 4.35 && asc90 < 4.8 && asc25 > 2.15 && asc25 < 2.4,
   `${asc90.toFixed(2)}s / ${asc25.toFixed(2)}s`);
 
 // ---------- C: 设置项 → 播放引擎 ----------
