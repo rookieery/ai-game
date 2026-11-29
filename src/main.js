@@ -16,6 +16,7 @@ import { createMist } from "./fx/mist.js";
 import { createFireworks } from "./fx/fireworks.js";
 import { createFireworkDirector } from "./fx/fw_director.js";
 import { createFireworkShow } from "./fx/fw_show.js";
+import { createFireworkCurtain } from "./fx/fw_curtain.js";
 import { createWisps } from "./fx/wisps.js";
 import { createWind } from "./fx/wind.js";
 import { createHUD } from "./ui/hud.js";
@@ -34,6 +35,9 @@ const audio = createAudio(hud);
 window.__hud = hud; // 截图验证钩子（开发用）
 // 烟花（地面 6 站发射器锚点由 colliders.json 注入, 见 boot() 内 setLaunchers; 音效走 audio → core/fw_sound.js）+ 幽灵火
 const fireworks = createFireworks(scene, { camera, audio, renderer });
+// 七彩雨帘的枝条与烟尾 (v2.3): 接在烟花的专用钩子上, 每次这种弹爆裂时出生 (取证的 onBurst 钩子留给验收脚本)
+const fwCurtain = createFireworkCurtain(scene, { camera, renderer });
+fireworks.onCurtain = fwCurtain.spawn;
 const wisps = createWisps(scene);
 
 // ---------- 游戏状态 ----------
@@ -65,6 +69,7 @@ function applyAllSettings() {
   mist.applySettings(settings.values);
   postfx.applySettings(settings.values);
   fireworks.applySettings(settings.values);
+  fwCurtain.applySettings(settings.values); // 「烟花烟雾」= 七彩雨帘的烟量; 枝头与亮线跟着「烟花亮度」
   fwShow?.applySettings(settings.values); // 塔顶大秀密度 (fwShow 在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
@@ -90,7 +95,8 @@ const manager = createLoadingManager({
   onLoad: () => { assetsLoaded = true; tryReady(); },
 });
 
-const updates = [world, mist, fireworks, wisps];
+// 七彩雨帘排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂 (出生数据当帧上传)
+const updates = [world, mist, fireworks, fwCurtain, wisps];
 
 async function boot() {
   // 碰撞与玩法锚点
@@ -427,6 +433,7 @@ window.__game = {
   get fireworks() { return fireworks; },
   get fwDirector() { return fwDirector; },
   get fwShow() { return fwShow; },
+  get fwCurtain() { return fwCurtain; },
   get camera() { return camera; },
   renderer,
   scene,

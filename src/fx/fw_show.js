@@ -1,5 +1,6 @@
 // 塔顶烟花大秀 (v2.2, 2026-11-28 第 2 期): 站上缠魂塔环廊按 F 手动触发的一台约 30 秒脚本秀
-// 结构照用户提供的实拍视频: 金椰独奏 → 加入银冠 / 彩叶 / 闪星 / 雨帘 → 齐放五波 → 停弹收尾 (闪星与余烬自然衰减)
+// 结构照用户提供的实拍视频: 金椰独奏 → 加入七彩雨帘 / 银冠 / 雨帘 / 闪星 → 齐放五波 → 停弹收尾 (闪星与余烬自然衰减)
+// 七彩雨帘 (v2.3, 取代彩叶): 齐放时占中远层的一半左右 —— 视频里带同色烟的彩色雨帘是齐放的主角
 // 纵深三层:
 //   近  园内 7 座发射架 (园内常规弹道, 炸高 = 设置「地面炸点高度」; 一半用发射架自己的型号)
 //   中  园外虚拟发射点, 离塔轴 115–165m, 炸高 60–95m
@@ -26,9 +27,9 @@ const LAYER = {
 };
 // 各层新花型的权重
 const WEIGHTS = {
-  near: { palm: 30, frond: 25, crown: 15, rain: 30 },
-  mid: { palm: 25, crown: 20, frond: 20, rain: 30, strobe: 5 },
-  far: { palm: 20, crown: 20, frond: 10, strobe: 15, rain: 35 },
+  near: { palm: 25, curtain: 30, crown: 15, rain: 30 },
+  mid: { palm: 12, curtain: 50, crown: 14, rain: 16, strobe: 8 },   // 七彩雨帘占一半
+  far: { palm: 10, curtain: 50, crown: 12, strobe: 13, rain: 15 },  // 七彩雨帘占一半
 };
 // 按权重把 n 发分到各种花型 (逐发补给「欠得最多」的那种, 结果确定)
 function count(n, w) {
@@ -53,8 +54,8 @@ const WAVES = [
   [0.0, { mid: { palm: 2 }, far: { palm: 2 } }, 0.5],                                                       // 金椰独奏
   [1.8, { near: { palm: 1 }, mid: { palm: 2 }, far: { palm: 2 } }, 0.5],
   [3.6, { mid: { palm: 2 }, far: { palm: 3 } }, 0.6],
-  [5.6, { near: { frond: 1 }, mid: { palm: 1, crown: 1, frond: 1 }, far: { palm: 1, crown: 1 } }, 0.8],     // 加色
-  [8.0, { near: { rain: 1 }, mid: { palm: 1, crown: 1, rain: 1 }, far: { crown: 1, frond: 1, strobe: 1, rain: 1 } }, 0.9],
+  [5.6, { near: { curtain: 1 }, mid: { palm: 1, crown: 1, curtain: 1 }, far: { palm: 1, curtain: 1 } }, 0.8],     // 加色: 七彩雨帘进来
+  [8.0, { near: { rain: 1 }, mid: { palm: 1, curtain: 1, rain: 1 }, far: { curtain: 2, strobe: 1, rain: 1 } }, 0.9],
   [10.8, fullWave(16), 1.0],                                                                                // 齐放五波
   [14.6, fullWave(18), 1.1],
   [18.4, fullWave(20), 1.2],

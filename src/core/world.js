@@ -163,6 +163,7 @@ export function createWorld(scene) {
   }
   const starMat = new THREE.PointsMaterial({ color: "#dfe6ff", size: 1.9, sizeAttenuation: true, transparent: true, opacity: BASE.starOpacity, fog: false });
   const stars = new THREE.Points(makeStarGeo(1400), starMat);
+  stars.renderOrder = -1; // 透明层序里排最前 (它本来也是最远的): 七彩雨帘的烟尾 (fx/fw_curtain.js, -0.5) 画在星空之上、火星 (0) 之下
   let curStarCount = 1400;
   scene.add(stars);
 
@@ -180,6 +181,7 @@ export function createWorld(scene) {
   );
   moonGlow.scale.set(170, 170, 1);
   moonGlow.position.copy(moonDisc.position);
+  moonGlow.renderOrder = -1; // 同星空: 月亮光晕也在烟之下
   scene.add(moonGlow);
 
   function update(dt, elapsed) {

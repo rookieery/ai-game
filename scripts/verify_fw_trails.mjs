@@ -69,12 +69,13 @@ async function openPage(ctxOpts) {
 const page = await openPage({ viewport: { width: 1280, height: 720 } });
 const sleep = (ms) => page.waitForTimeout(ms);
 const store = (k, v) => page.evaluate(([k, v]) => window.__settings.store.set(k, v), [k, v]);
-const stats = () => page.evaluate(() => window.__game.fireworks.stats());
-const drain = async (timeout = 40000) => { // 等队列 / 壳体 / 星体全部清空, 余烬也基本烧完
+// 烟花两池的读数, 并上七彩雨帘 (fx/fw_curtain.js) 的枝条数: curAlive = 还在场的 (含烟没散完的), curBurning = 枝头还亮着的
+const stats = () => page.evaluate(() => { const c = window.__game.fwCurtain?.stats?.() ?? {}; return { ...window.__game.fireworks.stats(), curAlive: c.alive ?? 0, curBurning: c.burning ?? 0 }; });
+const drain = async (timeout = 40000) => { // 等队列 / 壳体 / 星体全部清空, 余烬也基本烧完, 七彩雨帘的烟也散完 (整朵约 5 秒)
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
     const s = await stats();
-    if (s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers < 40) return true;
+    if (s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers < 40 && s.curAlive === 0) return true;
     await sleep(150);
   }
   return false;
@@ -193,7 +194,11 @@ if (ONLY.has("B")) {
   const PLAN = [
     ["palm",  [[0.3, { stars: [20, 32] }], [0.9, { stars: [20, 32], embers: [500, 1500] }], [1.8, { stars: [20, 32], embers: [900, 2000] }], [3.7, { stars: [0, 0] }]]],
     ["crown", [[0.3, { stars: [115, 140] }], [0.9, { stars: [115, 140], embers: [1000, 3000] }], [1.8, { stars: [115, 140], embers: [2500, 5000] }], [3.7, { stars: [0, 0], strobes: [115, 140] }]]],
-    ["frond", [[0.3, { stars: [20, 24] }], [0.9, { stars: [20, 24], embers: [250, 800] }], [1.8, { stars: [18, 24], embers: [250, 800] }]]],
+    // 七彩雨帘 (v2.3, 取代彩叶): 枝条与烟都在 fw_curtain 的面片带里, 不占星体池 / 余烬池 (那两池应当是空的);
+    // 84 根枝头的寿命 = 每发 3.42–3.78 秒 × 每根 0.86–1.12 = 2.9–4.25 秒, 整朵 (烟再留 1.6 秒) 最晚 5.85 秒散尽。
+    // 「大半已熄」取在 4.0 秒 (那时还亮的只剩寿命超过 4 秒的, 至多三成半); 3.7 秒不行 —— 寿命是随机的, 那一刻还亮的在十来颗到四十多颗之间浮动
+    ["curtain", [[0.3, { curAlive: [84, 84], curBurning: [84, 84], stars: [0, 0], embers: [0, 40] }], [0.9, { curAlive: [84, 84], curBurning: [84, 84], stars: [0, 0], embers: [0, 0] }],
+                 [1.8, { curAlive: [84, 84], curBurning: [84, 84], stars: [0, 0], embers: [0, 0] }], [4.0, { curAlive: [84, 84], curBurning: [0, 35], stars: [0, 0], embers: [0, 0] }], [6, { curAlive: [0, 0], curBurning: [0, 0], stars: [0, 0] }]]],
     ["strobe", [[0.3, { stars: [0, 0], strobes: [225, 255] }], [0.9, { stars: [0, 0], strobes: [225, 255] }], [1.8, { stars: [0, 0], strobes: [225, 255] }]]],
     ["rain",  [[0.3, { stars: [180, 220] }], [0.9, { stars: [180, 220], embers: [2000, 5000] }], [1.8, { stars: [180, 220], embers: [3500, 6000] }]]],
   ];
@@ -205,7 +210,7 @@ if (ONLY.has("B")) {
       const s = await stats();
       if (t <= 1.8 + 1e-9) await page.screenshot({ path: `${outDir}/B_${id}_t${t}.png`, clip });
       const bad = Object.entries(rng).filter(([k, [lo, hi]]) => s[k] < lo || s[k] > hi).map(([k, r]) => `${k}=${s[k]} 不在 ${r}`);
-      check(`B ${id} · 炸开后 ${t}s: ${Object.keys(rng).join("/")} 在范围内${t > 3 ? " (尾迹阶段结束)" : ""}`, ok && bad.length === 0, bad.length ? bad.join("; ") : `星体 ${s.stars} 闪星 ${s.strobes} 余烬 ${s.embers}`);
+      check(`B ${id} · 炸开后 ${t}s: ${Object.keys(rng).join("/")} 在范围内${t > 3 && id !== "curtain" ? " (尾迹阶段结束)" : ""}`, ok && bad.length === 0, bad.length ? bad.join("; ") : `星体 ${s.stars} 闪星 ${s.strobes} 余烬 ${s.embers}`);
     }
   }
   // 闪星在明灭: 同一发隔 0.1s 两次数亮着的点, 两次都在 25%–65% 之间且不相等
@@ -360,7 +365,7 @@ if (ONLY.has("G")) {
     window.__game.fireworks.onBurst = (e) => window.__ev.push({ ...e });
   });
   const dry3 = () => p3.waitForFunction(() => { const s = window.__game.fireworks.stats(); return s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers < 40; }, { timeout: 60000 });
-  const pstats = () => p3.evaluate(() => window.__game.fireworks.stats());
+  const pstats = () => p3.evaluate(() => { const c = window.__game.fwCurtain?.stats?.() ?? {}; return { ...window.__game.fireworks.stats(), curBurning: c.burning ?? 0, curAlive: c.alive ?? 0 }; });
   for (const [tag, spot, lid] of [["塔顶看L2", [TOWER.x + 4.6, TOWER.z, 40.0], 1], ["地面仰视L1", [37, 37], 0]]) {
     await p3.evaluate(([x, z, y]) => {
       const g = window.__game;
@@ -368,7 +373,7 @@ if (ONLY.has("G")) {
       g.player.setView(0, 0.3);
     }, [...spot]);
     await p3.waitForTimeout(1500);
-    for (const id of ["palm", "crown", "frond", "rain", "strobe"]) {
+    for (const id of ["palm", "crown", "curtain", "rain", "strobe"]) {
       await dry3();
       const m0 = await p3.evaluate(() => window.__ev.length);
       const queued = await p3.evaluate(([lid, id]) => window.__game.fireworks.debugLaunch(lid, id), [lid, id]);
@@ -391,8 +396,10 @@ if (ONLY.has("G")) {
       const s = await pstats();
       await p3.screenshot({ path: `${outDir}/G_${tag}_${id}.png` });
       await p3.screenshot({ path: `${outDir}/Gcrop_${tag}_${id}.png`, clip: { x: 1280 - 480, y: 636 - 270, width: 960, height: 540 } });
-      check(`G ${tag} · ${id}: 从 L${lid + 1} 升空后在新花型里炸开 (炸点距眼 ${d.toFixed(1)}m)`, queued && !e.aimed && s.stars + s.strobes > 0 && s.emberOverflow === 0,
-        `星体 ${s.stars} 闪星 ${s.strobes} 余烬 ${s.embers}`);
+      // 七彩雨帘的枝条不在星体池里 (在 fw_curtain 的面片带里): 看它的枝头数
+      const lit = id === "curtain" ? s.curBurning + s.curAlive * 0.001 : s.stars + s.strobes;
+      check(`G ${tag} · ${id}: 从 L${lid + 1} 升空后在新花型里炸开 (炸点距眼 ${d.toFixed(1)}m)`, queued && !e.aimed && lit > 0 && s.emberOverflow === 0,
+        id === "curtain" ? `七彩雨帘枝头 ${s.curBurning} / 在场 ${s.curAlive}` : `星体 ${s.stars} 闪星 ${s.strobes} 余烬 ${s.embers}`);
     }
   }
   // 贴脸极限 (16m, 只有调试才到得了): 看珠子会不会一颗颗太明显; 顺带查两池坐标

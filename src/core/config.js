@@ -62,6 +62,8 @@ export const SETTINGS_GROUPS = [
       { key: "fireworkShowDensity", label: "大秀密度", min: 50, max: 200, step: 10, def: 150, fmt: pct },
       { key: "fireworkPeriod", label: "自动烟花间隔", min: 10, max: 120, step: 5, def: 30, fmt: (v) => `${v} 秒/轮` },
       { key: "fireworkBright", label: "烟花亮度", min: 0, max: 200, step: 5, def: 100, fmt: pct }, // 粒子亮度 + 爆裂闪光联动
+      // v2.3 (2026-11-28): 七彩雨帘的烟量 (只有这一种花型带烟)。0 = 没有烟, 枝条照常; 枝头与亮线的明暗另随「烟花亮度」
+      { key: "fireworkSmoke", label: "烟花烟雾", min: 0, max: 200, step: 5, def: 100, fmt: (v) => (v === 0 ? "关闭" : `${v}%`) },
       { key: "fireworkHeight", label: "地面炸点高度", min: 25, max: 90, step: 5, def: 55, fmt: (v) => `${v} 米` }, // 地面各站的炸点海拔; 壳体初速按 v0y=√(2gh) 反解
       // 地标礼花: 缠魂塔环廊 / 摩天轮顶舱 / 过山车提升顶 旁的三处炸点 (fx/fw_director.js)
       { key: "fireworkSalute", label: "到顶礼花", type: "switch", def: true, fmt: (v) => (v ? "开" : "关") }, // 乘坐/登顶时准点放 + 常规秀穿插; 关 = 三处炸点全停

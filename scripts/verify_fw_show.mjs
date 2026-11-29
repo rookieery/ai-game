@@ -1,6 +1,6 @@
 // 塔顶烟花大秀验证 (2026-11-28 第 2 期): 触发 / 密度 / 清场与互斥 / 朝向与纵深 / 池与帧率 / 截图 / 声音 / 与「普通烟花」开关的关系
-//   A 触发与密度 塔底不出提示、按 F 无效; 环廊上出「点燃烟花大秀 · 密度 150%」+ F, 按下即点火 (默认 150% = 187 发);
-//                放映中再按不重排; 呼梯点旁让位; 放映中把「大秀密度」拖到 50% 只影响下一场 (面板路径); 放完才能再放, 下一场 50% = 71 发
+//   A 触发与密度 塔底不出提示、按 F 无效; 环廊上出「点燃烟花大秀 · 密度 150%」+ F, 按下即点火 (默认 150% = 186 发);
+//                放映中再按不重排; 呼梯点旁让位; 放映中把「大秀密度」拖到 50% 只影响下一场 (面板路径); 放完才能再放, 下一场 50% = 70 发
 //   B 清场与互斥 点火时普通弹还在飞 → 等壳体 / 星体 / 余烬全烧完才出第一发大秀弹; 放映中 F 点射 / 到顶礼花 / 排秀全拒且零普通出膛;
 //                结束后解锁, 普通烟花恢复、自动秀重新计时
 //   C 朝向与纵深 环廊四个朝向各放一场: 扇心 = 触发时朝外看的方向; 园外的弹都落在扇面里; 近 / 中 / 远三层齐全且距离炸高在范围内,
@@ -134,8 +134,8 @@ if (ONLY.has("A")) {
       fanOff: s.plan.filter((c) => c.layer === "near").length };
     function wrap(d) { return (((d * 180) / Math.PI + 540) % 360) - 180; }
   });
-  check("A2b 按 F 即点火: 进入清场、普通烟花上锁 (原因 \"show\"), 脚本已排好 (150% = 187 发; 100% 是 116 发)",
-    (s1.phase === "clearing" || s1.phase === "running") && s1.why === "show" && s1.plan === 187, JSON.stringify({ phase: s1.phase, why: s1.why, plan: s1.plan }));
+  check("A2b 按 F 即点火: 进入清场、普通烟花上锁 (原因 \"show\"), 脚本已排好 (150% = 186 发; 100% 是 116 发)",
+    (s1.phase === "clearing" || s1.phase === "running") && s1.why === "show" && s1.plan === 186, JSON.stringify({ phase: s1.phase, why: s1.why, plan: s1.plan }));
   check("A2c 朝着塔里看时: 扇心取所在位置的径向朝外方向 (东侧站 → 正东 0°), 园外的弹都在 ±86° 内",
     Math.abs(s1.centerDeg) <= 1.5 && s1.offs.length > 40 && s1.offs.every((d) => d <= 86),
     `扇心 ${s1.centerDeg.toFixed(1)}°, 园外 ${s1.offs.length} 发, 离扇心最近 ${Math.min(...s1.offs).toFixed(1)}° / 最远 ${Math.max(...s1.offs).toFixed(1)}°`);
@@ -175,8 +175,8 @@ if (ONLY.has("A")) {
   }));
   await page.keyboard.press("KeyO");
   await page.waitForTimeout(400);
-  check("A4b 放映中把「大秀密度」拖到 50% (面板路径): 显示「50%», 下一场才用 —— 正在放的这一场脚本不变 (仍 187 发)",
-    mid.val === 50 && mid.density === 0.5 && mid.plan === 187 && mid.phase === "running" && mid.txt === "50%", JSON.stringify(mid));
+  check("A4b 放映中把「大秀密度」拖到 50% (面板路径): 显示「50%», 下一场才用 —— 正在放的这一场脚本不变 (仍 186 发)",
+    mid.val === 50 && mid.density === 0.5 && mid.plan === 186 && mid.phase === "running" && mid.txt === "50%", JSON.stringify(mid));
   await waitPhase(page, ["cooling"], 60000);
   // 阶段是在一帧的末尾切换的, 交互提示要到下一帧才刷新: 等提示出现再读
   await page.waitForFunction(() => /放映中/.test(document.querySelector(".spirit-prompt .prompt-text")?.textContent ?? ""), null, { timeout: 2000 }).catch(() => {});
@@ -191,12 +191,12 @@ if (ONLY.has("A")) {
   await page.keyboard.press("KeyF");
   await page.waitForTimeout(250);
   const s8 = await fwState(page);
-  check("A8 密度 50% 时再放: 脚本 71 发 (开头的小波每种花型最少留 1 发, 所以不到 116 的一半)", (s8.phase === "clearing" || s8.phase === "running") && s8.plan === 71,
+  check("A8 密度 50% 时再放: 脚本 70 发 (开头的小波每种花型最少留 1 发, 所以不到 116 的一半)", (s8.phase === "clearing" || s8.phase === "running") && s8.plan === 70,
     JSON.stringify({ phase: s8.phase, plan: s8.plan }));
   await waitPhase(page, ["idle"]);
   // 这一场是在 50% 下放的: 出膛数要等于脚本发数
   const s8b = await page.evaluate(() => ({ launched: window.__game.fwShow.state.launched, planned: window.__game.fwShow.state.run.shells }));
-  check("A8b 50% 那一场 71 发全部出膛", s8b.launched === 71 && s8b.planned === 71, JSON.stringify(s8b));
+  check("A8b 50% 那一场 70 发全部出膛", s8b.launched === 70 && s8b.planned === 70, JSON.stringify(s8b));
 }
 
 // ---------------------------------------------------------------------------------------------- B --
@@ -260,7 +260,7 @@ if (ONLY.has("B")) {
     const fw = window.__game.fireworks;
     return { fire: fw.fire(1), salute: fw.salute("tower"), why: fw.blockReason() };
   });
-  check("B3 整场: 大秀弹全部出膛 (默认密度 187 发), 期间普通烟花零出膛零爆裂", res.phase === "idle" && res.showLaunches === 187 && res.planned === 187 && res.plainLaunches === 0 && res.plainBursts === 0 && res.showBursts === 187,
+  check("B3 整场: 大秀弹全部出膛 (默认密度 186 发), 期间普通烟花零出膛零爆裂", res.phase === "idle" && res.showLaunches === 186 && res.planned === 186 && res.plainLaunches === 0 && res.plainBursts === 0 && res.showBursts === 186,
     JSON.stringify(res));
   check("B4 放完解锁: F 点射 / 到顶礼花恢复放行", res.why === "" && after.fire === true && after.salute === true, JSON.stringify(after));
   const n0 = await page.evaluate(() => window.__ev.length);

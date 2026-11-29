@@ -1,4 +1,6 @@
 // 烟花系统 v2: 三型发射器 × 全弹道可见 × 6 站布点（+ 过山车顶旁第 7 座垂柳塔）+ 自动秀编排 + F 点射 + 地标礼花
+// v2.3 七彩雨帘 (2026-11-28 第 3 期): 花型「彩叶」换成「七彩雨帘」—— 每发一色, 枝条与同色的烟尾由 fx/fw_curtain.js 画,
+//       爆裂时经专用钩子 onCurtain 把炸点 / 口径 / 颜色 / 每根枝的初速交过去 (没接那个模块时退回一把细枝的兜底画法)
 // v2.2 大秀接口 (2026-11-28 第 2 期): 壳体可从任意发射点出膛 (launchShow / launchShowFrom), 亮头槽 16 → 64 (首版 32;
 //       「大秀密度」拉到 200% 时一波 32–40 发, 加上一波还没到点的会超过 32), 出膛与爆裂事件带 show 标记;
 //       脚本、三层纵深、与普通烟花的互斥状态机都在 fx/fw_show.js
@@ -6,7 +8,7 @@
 //       塔顶环廊机位 4K@150% 对照用户提供的实拍视频定调 (shots/fw_reference/phase0)
 // 弹道五段全程可读: 管口点火闪光 → 亮彗星头 + 密集尾迹 → 顶点白热爆闪 → 花型展开 → 余烬闪烁熄灭
 // 花型: A 牡丹(三层球壳) / B 垂柳(金瀑长垂+滴烬) / C 椰芯(大火星二次炸裂)
-//       + 金椰(粗叶瓣) / 银冠(珠串线, 之后转闪星) / 彩叶 / 闪星 / 雨帘 (配方见 RECIPES; 只进常规秀与终曲的轮换)
+//       + 金椰(粗叶瓣) / 银冠(珠串线, 之后转闪星) / 七彩雨帘(每发一色, 拖着同色烟尾) / 闪星 / 雨帘 (配方见 RECIPES; 只进常规秀与终曲的轮换)
 // 架构: 两个 Points 池共用同一套着色器画法, CPU 积分。星体池(容量 MAX)放火星 / 亮头 / 闪星, 彗星头占池首专用槽位;
 //       余烬池(容量 EMAX)放星体边飞边掉下来的小粒子(珠串尾迹 / 升空尾迹 / 亮头光晕); 星体池环形覆写,
 //       余烬池先复用烧完的槽位、全活着才覆写 (活着的集中在池子前段, 每帧只积分、只上传这一段)
@@ -17,6 +19,7 @@
 // 地标礼花 (2026-11-25): 缠魂塔环廊 / 摩天轮顶舱 / 过山车提升顶 旁的三处定向炸点 —— 壳体飞满固定时长恰好落在炸点,
 //       炸点高度 = 该处观景眼位 + 设置「地标炸点高度」(相对值); 发射架/炸点表/到顶触发见 fx/fw_director.js
 import * as THREE from "three";
+import { CURTAIN_COLORS, CURTAIN_DEFAULTS, curtainPlan } from "./fw_curtain.js";
 
 const MAX = 20480;       // 星体池容量（7 站终曲 + 地标礼花逐帧实测峰值约 7300; 塔顶大秀 200% 密度时闪星会跨波累积, 峰值约 1.2 万; stats().overflow 应为 0）
 const HEAD_MAX = 64;     // 池首保留槽位: 彗星头专用, 最多 64 发同时在飞（常规粒子从 HEAD_MAX 起环形覆写, 不会侵占头部）
@@ -103,7 +106,6 @@ function pal(kind) {
 // trail = 尾迹: sp 屏幕珠距(px) / life 余烬寿命 / px 余烬大小 / eb 余烬亮度系数; 缺 col = 与星体同色
 // 每一发的口径 k = 炸点到相机的距离 / REF_D（钳在 CAL_MIN..CAL_MAX）: 速度、重力 ×k, 数量 ×√k —— 远处的弹屏幕大小与 140m 一致
 const NEW_PAL = {
-  frond: ["#6CC4FF", "#3FE0A6", "#FF7A5C", "#C9A8FF", "#FFD84D"], // 彩叶: 天蓝 / 青绿 / 粉红 / 淡紫 / 黄（纯蓝在游戏的夜空上几乎看不见, 用偏青的天蓝）
   rain: ["#FFB347", "#F4F8FF"],                                   // 雨帘: 金 / 银
 };
 const RECIPES = {
@@ -120,9 +122,12 @@ const RECIPES = {
     strobe: { freq: [5, 9], duty: 0.42, life: [5, 7], g: 0.9, boost: 5.5, px: 8, col: "#FFFFFF" },         // 线熄灭后亮头转闪星
     sound: "A", flash: 60,
   },
-  frond: {
-    name: "彩叶", cone: 80, n: 22, sp: [13, 18], px: 12, cols: NEW_PAL.frond, boost: 5.0, life: [2.1, 2.5], g: 3.6, drag: 0.5,
-    trail: { sp: 2.6, life: 0.9, px: 14, eb: 1.1 },
+  // 七彩雨帘 (v2.3, 取代彩叶): 每发一色 (红橙黄绿青蓝紫, 颜色下标 = 壳体的 ci, 爆裂闪光同色)。枝条与烟尾交给 fx/fw_curtain.js 画;
+  //   下面的锥形 / 初速 / 尾迹是没有接那个模块时的兜底画法 (一把同色的细枝), 接了就不用
+  curtain: {
+    name: "七彩雨帘", curtain: true, cols: CURTAIN_COLORS.map((c) => c.line),
+    cone: 80, n: 30, sp: [16, 24], px: 10, boost: 5.0, life: [2.6, 3.2], g: 9, drag: 0.6,
+    trail: { sp: 2.6, life: 1.0, px: 12, eb: 1.1 },
     sound: "A", flash: 50,
   },
   strobe: {
@@ -139,7 +144,7 @@ export const RECIPE_NAME = Object.fromEntries(Object.entries(RECIPES).map(([k, v
 // 常规秀 / 终曲里新花型的占比与权重（F 点射与地标礼花仍用发射架自己的型号, 行为不变）
 const NEW_MIX = 0.45;
 const NEW_MIX_FINALE = 0.35;
-const NEW_WEIGHTS = [["palm", 30], ["frond", 25], ["crown", 20], ["rain", 15], ["strobe", 10]];
+const NEW_WEIGHTS = [["palm", 30], ["curtain", 25], ["crown", 20], ["rain", 15], ["strobe", 10]];
 
 const _hex = {};
 function hexCol(h) {
@@ -212,6 +217,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     })
   );
   points.frustumCulled = false;
+  points.renderOrder = 0;   // 透明层序 (v2.3): 星空 / 月亮光晕 (-1) → 七彩雨帘的烟尾 (-0.5, fx/fw_curtain.js) → 火星 (0): 雾盖得住星星, 火星永远画在雾上面
   scene.add(points);
 
   // 余烬池: 星体边飞边掉下来的小粒子（珠串尾迹 / 升空尾迹 / 亮头光晕）。与星体池同一套着色器源码和画法,
@@ -278,6 +284,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   let saluteDy = 0;       // 「地标炸点高度」: 相对各处观景眼位的高度差（米, 0 = 平视）
   const saluteAt = {};    // 各炸点上一发的发射时刻（导演据此给塔顶驻留留间隔）
   let onBurst = null;     // 取证钩子: 每次爆裂回调 { kind, x, y, z, t, aimed, aid, recipe, show }
+  let onCurtain = null;  // 七彩雨帘的钩子 (v2.3, fx/fw_curtain.js): 验收脚本会改写上面的 onBurst, 所以雨帘单独走这一个
   let onLaunch = null;    // 取证钩子: 每次出膛回调 { t, x, y, z, kind, recipe, aimed, show, T }
   let overflow = 0;       // 池子真满时覆写存活粒子的累计数（取证用, 正常为 0）
   let salutesQueued = 0;  // 已入列的地标礼花累计数（取证用: 每轮秀后排了几发）
@@ -573,6 +580,14 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       g: (R.trail.g ?? 0.5) * k, drag: R.trail.drag ?? 1.5,
     };
     const head = px(R.px);
+    if (R.curtain && onCurtain) {
+      // 七彩雨帘: 枝条与烟尾交给 fx/fw_curtain.js 画 (CPU 那边只在出生时写一次数据)。颜色下标 = 这一发的 ci, 与爆裂闪光同色;
+      // 每根枝的初速按口径 140m 给, 由那边乘口径。星体池里不留枝条 (亮线 / 烟都在面片带里), 只补一撮爆裂白闪
+      const plan = curtainPlan(CURTAIN_DEFAULTS, sh.ci % R.cols.length);
+      onCurtain({ x: sh.p.x, y: sh.p.y, z: sh.p.z, t: now, k, color: plan.color, life: plan.life, v: plan.v });
+      flashFrame(sh.p, 3, px(40));
+      return;
+    }
     if (sh.recipe === "strobe") {
       // 闪星: 直接以闪星模式出生, 白 85% / 红 10% / 绿 5%
       const S = { freq: R.freq, duty: R.duty };
@@ -592,7 +607,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
           { mode: 1, drag: R.drag, g: R.g * k, boost: R.boost * (0.85 + Math.random() * 0.3), trail: T, rate: 14 * k * lod / space(R.trail.sp) });
       }
     } else {
-      // 金椰 / 彩叶: 朝上的锥形叶瓣; 银冠: 全球面均匀的线
+      // 金椰: 朝上的锥形叶瓣; 银冠: 全球面均匀的线; 七彩雨帘走到这里 = 没接 fx/fw_curtain.js, 按兜底画法出一把同色细枝
       const cone = R.cone * Math.PI / 180;
       const S = R.strobe && { freq: R.strobe.freq, duty: R.strobe.duty, life: R.strobe.life, g: R.strobe.g * k, boost: R.strobe.boost, kSize: R.strobe.px / R.px, col: hexCol(R.strobe.col) };
       const G = R.glow && { every: R.glow.every, kSize: R.glow.px / R.px, boost: R.glow.eb, life: R.glow.life, col: hexCol(R.glow.col) };
@@ -949,6 +964,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     getAnchors: () => anchors,
     lastSalute: (aid) => saluteAt[aid] ?? -1e9,          // 某炸点上一发的发射时刻
     set onBurst(fn) { onBurst = fn; },
+    get onCurtain() { return onCurtain; },             // v2.3: 七彩雨帘的枝条与烟尾 (fx/fw_curtain.js)
+    set onCurtain(fn) { onCurtain = fn; },
     set onLaunch(fn) { onLaunch = fn; },
     // v2.2 大秀 (fx/fw_show.js): 直接出膛, 不走齐射队列; 不受「普通烟花」开关约束 —— 与普通烟花的互斥由大秀的状态机保证
     //   launchShow: 园外虚拟发射点 site { x, z, mz, kind, dx, dz } 打一发定向弹 (recipeId 必填)
