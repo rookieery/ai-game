@@ -1,4 +1,7 @@
 // 烟花系统 v2: 三型发射器 × 全弹道可见 × 6 站布点（+ 过山车顶旁第 7 座垂柳塔）+ 自动秀编排 + F 点射 + 地标礼花
+// v2.4 第二种大秀「和风·菊」的花型 (2026-11-29): 线型的 (巨菊 / 银柳 / 金椰束 / 金瀑布 / 银雨 / 金菊 / 小金菊) 每根彗星是一条面片带,
+//       爆裂时经专用钩子 onRibbons 交给 fx/fw_trails.js 画; 点状星的 (芯 / 红星带 / 双色牡丹) 出在星体池里。
+//       都放在 SHOW_RECIPES, 只有大秀 B 与调试接口用 —— 不进常规秀 / 终曲的轮换 (配方表 RECIPES 没动)
 // v2.3 七彩雨帘 (2026-11-28 第 3 期): 花型「彩叶」换成「七彩雨帘」—— 每发一色, 枝条与同色的烟尾由 fx/fw_curtain.js 画,
 //       爆裂时经专用钩子 onCurtain 把炸点 / 口径 / 颜色 / 每根枝的初速交过去 (没接那个模块时退回一把同色细枝的兜底画法, 和雨帘同一种散开方式)
 //       2026-11-29 按用户反馈: 枝条的轮廓改成和普通雨帘 (金 / 银) 一致 —— 以炸点为中心朝四周均匀散开的一把圆伞, 约 1.4 倍大; 颜色整体加深一档
@@ -55,7 +58,8 @@ const WIND = new THREE.Vector3(1.5, 0, 0.35); // 闪星随风漂移的速度（�
 const FADE_N = 1024;
 const FADE = new Float32Array(FADE_N + 1);
 for (let i = 0; i <= FADE_N; i++) FADE[i] = Math.pow(i / FADE_N, 1.25);
-const DK_N = 64;         // 阻尼档位数（档位 = 阻尼率 × 20, 最大 3.2/秒）; 每帧只算一张 exp 表, 粒子查表
+const DK_N = 160;        // 阻尼档位数（档位 = 阻尼率 × 20, 最大 8/秒）; 每帧只算一张 exp 表, 粒子查表。
+                         // v2.4 (2026-11-29): 64 → 160 —— 大秀 B 的「芯」要 7.5/秒的阻尼 (0.3 秒撑开, 与实拍一致), 原上限 3.2/秒不够; 0–63 档的值不变
 const dk = new Float32Array(DK_N);
 
 export const KIND_NAME = { A: "牡丹发射架", B: "垂柳塔", C: "椰芯连环炮" };
@@ -147,6 +151,30 @@ export const RECIPE_NAME = Object.fromEntries(Object.entries(RECIPES).map(([k, v
 const NEW_MIX = 0.45;
 const NEW_MIX_FINALE = 0.35;
 const NEW_WEIGHTS = [["palm", 30], ["curtain", 25], ["crown", 20], ["rain", 15], ["strobe", 10]];
+
+// ---------- 第二种大秀「和风·菊」专用的花型 (v2.4, 2026-11-29) ----------
+// 只有大秀 B (fx/fw_show_jp.js) 与调试接口用, 不进常规秀 / 终曲的轮换 (NEW_WEIGHTS 里没有它们; RECIPES 也没动 —— 那边还是五种)。
+//   ribbons = fx/fw_trails.js 里的花型 id: 每根彗星是一条面片带, 由那边的顶点着色器画; 这里只管爆裂闪光与音色, 没接那个模块时兜底成牡丹
+//   其余是点状星, 出在星体池里 (口径 / 尺寸 / 珠距与上面五种新花型同口径); splitEl = [上半球的颜色, 下半球的颜色]
+const SHOW_RECIPES = {
+  kiku:   { name: "巨菊", ribbons: "kiku", col: "#FFF4EC", sound: "B", flash: 70 },
+  yanagi: { name: "银柳", ribbons: "yanagi", col: "#FFF4EC", sound: "A", flash: 30 },
+  brush:  { name: "金椰束", ribbons: "brush", col: "#FFE9C4", sound: "B", flash: 30 },
+  kamuro: { name: "金瀑布", ribbons: "kamuro", col: "#FFD9A0", sound: "B", flash: 30 },
+  srain:  { name: "银雨", ribbons: "srain", col: "#F4F8FF", sound: "C", flash: 20 },
+  kikuG:  { name: "金菊", ribbons: "kikuG", col: "#FFE0A0", sound: "A", flash: 40 },
+  ring:   { name: "小金菊", ribbons: "ring", col: "#FFE9C4", sound: "C", flash: 30 },
+  // 芯: 巨菊开口前 0.35 秒先开的小菊 (红 / 金) —— 一团密实的彩色点, 角半径约 5°, 约 0.3 秒就撑到九成 (实拍: 红球一出现就是全尺寸)
+  pistil: { name: "芯", n: 320, sp: [88, 95], px: 9, cols: ["#FF3B30", "#FFB45A"], boost: 5.0, life: [0.9, 1.2], g: 6, drag: 7.5,
+            trail: { sp: 3.0, life: 0.35, px: 6, eb: 2.2, g: 0.5, drag: 6.0 }, sound: "C", flash: 50 },
+  // 红星带: 贴地横带里的一小簇红点, 只有很短的尾
+  reds:   { name: "红星带", n: 60, sp: [10, 16], px: 11, col: "#FF3B30", boost: 4.6, life: [1.6, 2.2], g: 4, drag: 2.0,
+            trail: { sp: 2.4, life: 0.3, px: 6, eb: 1.2 }, sound: "C", flash: 20 },
+  // 双色牡丹: 上红下蓝的点状星
+  peony2: { name: "双色牡丹", n: 420, sp: [56, 64], px: 9, col: "#FFFFFF", splitEl: ["#FF3045", "#5AD8FF"], boost: 3.2, life: [1.7, 2.1], g: 9, drag: 2.9,   // 整朵都是彩色: 提亮过度红蓝会被冲成白, 比「牡丹」的 5.5 低一档
+            trail: { sp: 2.4, life: 0.28, px: 5, eb: 1.5 }, sound: "A", flash: 60 },
+};
+const recipeOf = (id) => RECIPES[id] ?? SHOW_RECIPES[id] ?? null;
 
 const _hex = {};
 function hexCol(h) {
@@ -287,6 +315,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   const saluteAt = {};    // 各炸点上一发的发射时刻（导演据此给塔顶驻留留间隔）
   let onBurst = null;     // 取证钩子: 每次爆裂回调 { kind, x, y, z, t, aimed, aid, recipe, show }
   let onCurtain = null;  // 七彩雨帘的钩子 (v2.3, fx/fw_curtain.js): 验收脚本会改写上面的 onBurst, 所以雨帘单独走这一个
+  let onRibbons = null;  // 拖尾花型的钩子 (v2.4, fx/fw_trails.js): 线型花型爆裂时把炸点 / 口径 / 花型交过去 (同上, 单独走这一个)
   let onLaunch = null;    // 取证钩子: 每次出膛回调 { t, x, y, z, kind, recipe, aimed, show, T }
   let overflow = 0;       // 池子真满时覆写存活粒子的累计数（取证用, 正常为 0）
   let salutesQueued = 0;  // 已入列的地标礼花累计数（取证用: 每轮秀后排了几发）
@@ -416,8 +445,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     const kind = L.kind;
     const colors = pal(kind);
     const color = colors[(Math.random() * colors.length) | 0];
-    const recipe = recipeId && RECIPES[recipeId] ? recipeId : null;
-    const ci = (Math.random() * (recipe ? RECIPES[recipe].cols?.length ?? 1 : 1)) | 0;   // 新花型的配色下标
+    const recipe = recipeId && recipeOf(recipeId) ? recipeId : null;
+    const ci = (Math.random() * (recipe ? recipeOf(recipe).cols?.length ?? 1 : 1)) | 0;   // 新花型的配色下标
     // 常规弹: 炸点高度 -> 反解初速（v.y 降到 V_BURST 时爆, 高度补回 V_BURST²/2g）
     const h = Math.max(20, height * (1 + (Math.random() - 0.5) * 0.16));
     const v0y = Math.sqrt(2 * SHELL_G * (h + 0.42));
@@ -562,7 +591,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   // 口径 k = 炸点到相机的距离 / REF_D: 速度、重力 ×k, 数量 ×√k —— 屏幕上的大小与第 0 期标定的 140 米机位一致。
   // 配方里的 px 尺寸按炸点距离换算成 aSize（与星体着色器同式）; 余烬的 aSize = 星体 aSize × kSize, 随同一个口径缩放
   function burstRecipe(sh) {
-    const R = RECIPES[sh.recipe];
+    const R = recipeOf(sh.recipe);
     const d = camera ? Math.max(1, camera.position.distanceTo(sh.p)) : REF_D;
     const k = Math.max(CAL_MIN, Math.min(CAL_MAX, d / REF_D));
     // 远处的弹 (口径 > 1.15, 即炸点 160m 以外 —— 大秀的远层): 每颗星的掉落频率 × √(1.15/k)。那个距离上只是珠子略稀,
@@ -575,6 +604,13 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     const ds = Math.max(d, SPACE_D);   // 珠距的截止距离更近: 近处的尾迹排得更密, 叶瓣才连得成绒 (代价是余烬多几成)
     const px = (v) => v * dm / REF_US;
     const space = (sp) => Math.max(MIN_SPACE, sp * ds / REF_US);   // 屏幕珠距 → 米
+    if (R.ribbons) {
+      // 线型花型 (v2.4): 每根彗星交给 fx/fw_trails.js 画 —— 这里只补一撮爆裂白闪; 没接那个模块时兜底成牡丹 (不空爆)
+      if (!onRibbons) { burstPeony(sh); return; }
+      onRibbons({ x: sh.p.x, y: sh.p.y, z: sh.p.z, t: now, k, id: R.ribbons });
+      flashFrame(sh.p, 3, px(40));
+      return;
+    }
     const col = hexCol(R.col ?? R.cols[sh.ci % R.cols.length]);
     const n = Math.round(R.n * Math.sqrt(k));
     const T = R.trail && {
@@ -617,7 +653,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       for (let i = 0; i < n; i++) {
         if (cone) coneDir(cone, _dir); else sphereDir(_dir);
         const sp = rr(R.sp) * k;
-        spawn(sh.p, _dir.multiplyScalar(sp), col, rr(R.life), head,
+        // 双色牡丹: 上半球的星一种颜色、下半球另一种
+        spawn(sh.p, _dir.multiplyScalar(sp), R.splitEl ? hexCol(R.splitEl[_dir.y > 0 ? 0 : 1]) : col, rr(R.life), head,
           { mode: 1, drag: R.drag, g: R.g * k, boost: R.boost * (0.85 + Math.random() * 0.3),
             trail: T, rate: sp * lod / space(R.trail.sp), glow: G, rain: RN, strobe: S });
       }
@@ -626,7 +663,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   }
 
   function burstShell(sh) {
-    const R = sh.recipe ? RECIPES[sh.recipe] : null;
+    const R = sh.recipe ? recipeOf(sh.recipe) : null;
     onBurst?.({ kind: sh.kind, x: sh.p.x, y: sh.p.y, z: sh.p.z, t: now, aimed: sh.T > 0, aid: sh.aid, recipe: R ? sh.recipe : null, show: !!sh.show }); // 取证钩子
     if (headOwner[sh.head] === sh) headOwner[sh.head] = null;
     kill(sh.head);
@@ -952,8 +989,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
 
   // 取证用: 在指定点立刻按新花型炸开一发（不经过升空; 口径按该点到相机的距离）
   function debugBurst(recipeId, x, y, z, ci = 0) {
-    if (!RECIPES[recipeId]) return false;
-    burstShell({ p: new THREE.Vector3(x, y, z), kind: RECIPES[recipeId].sound, color: hexCol("#FFFFFF"), head: -1, acc: 0, T: 0, recipe: recipeId, ci });
+    if (!recipeOf(recipeId)) return false;
+    burstShell({ p: new THREE.Vector3(x, y, z), kind: recipeOf(recipeId).sound, color: hexCol("#FFFFFF"), head: -1, acc: 0, T: 0, recipe: recipeId, ci });
     return true;
   }
 
@@ -968,18 +1005,22 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     set onBurst(fn) { onBurst = fn; },
     get onCurtain() { return onCurtain; },             // v2.3: 七彩雨帘的枝条与烟尾 (fx/fw_curtain.js)
     set onCurtain(fn) { onCurtain = fn; },
+    // v2.4 拖尾花型 (fx/fw_trails.js): 七种线型花型 (巨菊 / 银柳 / 金椰束 / 金瀑布 / 银雨 / 金菊 / 小金菊) 爆裂时回调 { x, y, z, t, k, id }
+    get onRibbons() { return onRibbons; },
+    set onRibbons(fn) { onRibbons = fn; },
     set onLaunch(fn) { onLaunch = fn; },
+    showRecipes: Object.keys(SHOW_RECIPES),            // 第二种大秀专用的花型 (取证用; 不在 recipes 里, 不进常规秀的轮换)
     // v2.2 大秀 (fx/fw_show.js): 直接出膛, 不走齐射队列; 不受「普通烟花」开关约束 —— 与普通烟花的互斥由大秀的状态机保证
     //   launchShow: 园外虚拟发射点 site { x, z, mz, kind, dx, dz } 打一发定向弹 (recipeId 必填)
     //   launchShowFrom: 从发射架打一发 (园内常规弹道; recipeId 省略 = 发射架自己的型号)
     launchShow(site, aim, recipeId) {
-      if (!RECIPES[recipeId]) return false;
+      if (!recipeOf(recipeId)) return false;
       launchFrom(site, aim, recipeId, true);
       return true;
     },
     launchShowFrom(lid, recipeId) {
       const L = launchers[lid];
-      if (!L || (recipeId && !RECIPES[recipeId])) return false;
+      if (!L || (recipeId && !recipeOf(recipeId))) return false;
       launchFrom(L, null, recipeId, true);
       return true;
     },
@@ -997,7 +1038,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     debugShow: scheduleShow,                             // 立即排一轮秀（终曲每 4 轮一次）
     debugBurst,                                          // 在指定点炸开一发新花型
     debugLaunch(lid, recipeId) {                         // 从发射架打一发指定新花型 (0.02s 后出膛; 取证用, 同样受总开关约束)
-      if (blocked() || !launchers[lid] || !RECIPES[recipeId]) return false;
+      if (blocked() || !launchers[lid] || !recipeOf(recipeId)) return false;
       pending.push({ at: 0.02, lid, recipe: recipeId });
       return true;
     },

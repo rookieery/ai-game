@@ -17,6 +17,7 @@ import { createFireworks } from "./fx/fireworks.js";
 import { createFireworkDirector } from "./fx/fw_director.js";
 import { createFireworkShow } from "./fx/fw_show.js";
 import { createFireworkCurtain } from "./fx/fw_curtain.js";
+import { createFireworkTrails } from "./fx/fw_trails.js";
 import { createWisps } from "./fx/wisps.js";
 import { createWind } from "./fx/wind.js";
 import { createHUD } from "./ui/hud.js";
@@ -38,6 +39,9 @@ const fireworks = createFireworks(scene, { camera, audio, renderer });
 // 七彩雨帘的枝条与烟尾 (v2.3): 接在烟花的专用钩子上, 每次这种弹爆裂时出生 (取证的 onBurst 钩子留给验收脚本)
 const fwCurtain = createFireworkCurtain(scene, { camera, renderer });
 fireworks.onCurtain = fwCurtain.spawn;
+// 拖尾花型 (v2.4, 第二种大秀「和风·菊」): 巨菊 / 银柳 / 金瀑布这些线型花型, 每根彗星一条面片带; 接在烟花的专用钩子上 (同上)
+const fwTrails = createFireworkTrails(scene, { camera, renderer });
+fireworks.onRibbons = fwTrails.spawn;
 const wisps = createWisps(scene);
 
 // ---------- 游戏状态 ----------
@@ -70,6 +74,7 @@ function applyAllSettings() {
   postfx.applySettings(settings.values);
   fireworks.applySettings(settings.values);
   fwCurtain.applySettings(settings.values); // 「烟花烟雾」= 七彩雨帘的烟量; 枝头与亮线跟着「烟花亮度」
+  fwTrails.applySettings(settings.values);  // 拖尾花型跟着「烟花亮度」
   fwShow?.applySettings(settings.values); // 塔顶大秀密度 (fwShow 在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
@@ -95,8 +100,8 @@ const manager = createLoadingManager({
   onLoad: () => { assetsLoaded = true; tryReady(); },
 });
 
-// 七彩雨帘排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂 (出生数据当帧上传)
-const updates = [world, mist, fireworks, fwCurtain, wisps];
+// 七彩雨帘 / 拖尾花型排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂 (出生数据当帧上传)
+const updates = [world, mist, fireworks, fwCurtain, fwTrails, wisps];
 
 async function boot() {
   // 碰撞与玩法锚点
@@ -434,6 +439,7 @@ window.__game = {
   get fwDirector() { return fwDirector; },
   get fwShow() { return fwShow; },
   get fwCurtain() { return fwCurtain; },
+  get fwTrails() { return fwTrails; },
   get camera() { return camera; },
   renderer,
   scene,
