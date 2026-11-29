@@ -1,10 +1,10 @@
-// 七彩雨帘验证 (2026-11-28 第 3 期): 设置 / 接线与触发 / 亮区跟着燃料走 / 大秀与轮换 / 性能与层序 / 截图
+// 七彩雨帘验证 (2026-11-28 第 3 期; 2026-11-29 随「伞形 + 颜色加深一档」更新): 设置 / 接线与触发 / 亮区跟着燃料走 / 大秀与轮换 / 性能与层序 / 截图
 //   A 设置        「烟花烟雾」滑杆 (默认 100%): 只管烟量 —— 0 = 没有烟、枝条照常; 枝头与亮线跟着「烟花亮度」
-//   B 接线与触发  七彩雨帘 (取代彩叶) 经 fireworks 的专用钩子出生: 84 根 / 颜色 = 壳体下标 / 初速按口径缩放; 不占星体池与余烬池;
-//                 只在爆裂时出生; 其它花型不出枝也不出烟; 没接模块时退回一把细枝的兜底画法
-//   C 亮区跟着燃料走  (把时钟定格到指定年龄, 拍「有 / 无」一对图做像素采样) 整朵: 枝头全亮 → 大半熄灭 → 全熄只剩烟 → 消失, 炸点先亮后灭;
-//                 亮线只在枝头身后 0.4 秒内走过的那一段、烟只在过了顶点的下落段 (这两条按单根枝条的规则验, 用两根不相交的枝条);
-//                 枝头熄后烟变淡、再一起消失
+//   B 接线与触发  七彩雨帘 (取代彩叶) 经 fireworks 的专用钩子出生: 140 根 / 颜色 = 壳体下标 / 初速 = 普通雨帘的配方 × 1.4 再按口径缩放;
+//                 不占星体池与余烬池; 只在爆裂时出生; 其它花型不出枝也不出烟; 没接模块时退回一把同色细枝的兜底画法 (和雨帘同一种散开方式)
+//   C 亮区跟着燃料走  (把时钟定格到指定年龄, 拍「有 / 无」一对图做像素采样) 整朵: 枝头全亮 → 全熄只剩烟 → 消失, 炸点先亮后灭;
+//                 亮线只在枝头身后 0.4 秒内走过的那一段、烟不领先于枝头 (枝头还没走到的地方没有烟、走过的有烟) —— 这两条按单根枝条的规则验,
+//                 用左右分开的两根枝条; 枝头熄后烟变淡、再一起消失
 //   D 大秀与轮换  齐放时七彩雨帘占中远层四到六成; 200% 密度整场枝条池不溢出、放完散尽; 常规轮换里有它、没有彩叶
 //   E 性能与层序  4K@150% 200% 密度: 显卡开销 (烟 / 亮线与枝头) 与帧间隔 (和同一场但不画雨帘对比); 雾画在星空之上、枝头画在雾之上
 //   F 截图        塔顶大秀六个时刻 + 七色一排 + 地面看终曲
@@ -100,10 +100,10 @@ if (ONLY.has("A")) {
     return { txt: eval(txt), haze: u.uHazeA.value, added: g.fwCurtain.stats().spawned - before, mesh: g.fwCurtain.mesh.visible, tips: g.fwCurtain.tips.visible, burning: g.fwCurtain.stats().burning };
   }, [valText("烟花烟雾")]);
   check("A2 滑杆拖到 0 (面板路径): 显示「关闭」、烟的透明度归零 —— 但枝条照常出生、照常显示 (滑杆只管烟量)",
-    s0.txt === "关闭" && s0.haze === 0 && s0.added === 84 && s0.mesh === true && s0.tips === true && s0.burning === 84, JSON.stringify(s0));
+    s0.txt === "关闭" && s0.haze === 0 && s0.added === 140 && s0.mesh === true && s0.tips === true && s0.burning === 140, JSON.stringify(s0));
   await setSlider("烟花烟雾", 150);
   const s1 = await uni(page);
-  check("A3 拖到 150: 烟的透明度 = 基准 0.075 × 1.5", near(s1.haze, 0.1125, 0.0005), JSON.stringify(s1));
+  check("A3 拖到 150: 烟的透明度 = 基准 0.045 × 1.5", near(s1.haze, 0.0675, 0.0005), JSON.stringify(s1));
   await setSlider("烟花烟雾", 100);
   // 「烟花亮度」只管枝头与亮线, 不管烟
   const b = [];
@@ -119,13 +119,14 @@ if (ONLY.has("A")) {
 let page = null;   // B / C 共用一页 (环廊东侧, 炸点落在画面中心)
 if (ONLY.has("B") || ONLY.has("C")) {
   page = await openPage({ viewport: { width: 1280, height: 720 } });
-  await stand(page, 0.083);
+  // 抬头 20°: 新形态的枝条往下垂 (3.6 秒落到炸点下约 50 米), 帘子底下那截要留在画面里、且在近处树影之上
+  await stand(page, 0.35);
 }
-const BURST = { x: 142.1, y: 51.65, z: -30.5 };   // 环廊东缘眼位正东 120m、高 10m (k = 0.9)
+const BURST = { x: 142.1, y: 51.65, z: -30.5 };   // 环廊东缘眼位正东 120m、高 10m (k ≈ 0.86)
 if (ONLY.has("B")) {
   const rec = await page.evaluate(() => ({ recipes: window.__game.fireworks.recipes }));
   check("B1 配方表里是「七彩雨帘」(curtain), 没有「彩叶」", rec.recipes.includes("curtain") && !rec.recipes.includes("frond") && rec.recipes.length === 5, rec.recipes.join(" "));
-  // 七种颜色各炸一发: 每发 84 根, 颜色下标 = 传入的下标, 炸点 / 口径 / 初速都对
+  // 七种颜色各炸一发: 每发 140 根, 颜色下标 = 传入的下标, 炸点 / 口径 / 初速都对
   const cols = await page.evaluate((B) => {
     const g = window.__game, out = [];
     const eye = g.camera.position;
@@ -133,20 +134,29 @@ if (ONLY.has("B")) {
     for (let ci = 0; ci < 7; ci++) {
       const n0 = g.fwCurtain.stats().spawned;
       const ok = g.fireworks.debugBurst("curtain", B.x, B.y, B.z, ci);
-      // 池子从 0 号槽起按出生顺序排: 这一发的枝条下标 = [ci×84, ci×84+84)
-      const colors = [...new Set(g.fwCurtain.strands().filter((s) => s.i >= ci * 84 && s.i < ci * 84 + 84).map((s) => s.color))];
+      // 池子从 0 号槽起按出生顺序排: 这一发的枝条下标 = [ci×140, ci×140+140)
+      const colors = [...new Set(g.fwCurtain.strands().filter((s) => s.i >= ci * 140 && s.i < ci * 140 + 140).map((s) => s.color))];
       out.push({ ci, ok, added: g.fwCurtain.stats().spawned - n0, colors });
     }
     const sd = g.fwCurtain.strands();
-    const speed = (s) => Math.hypot(s.vx, s.vy, s.vz);
-    const vy = sd.slice(0, 84).map((s) => s.vy / s.k), up0 = Math.min(...vy), up1 = Math.max(...vy);
-    return { out, k, kk: sd[0].k, up0, up1, alive: g.fwCurtain.stats().alive, shells: g.fwCurtain.stats().shells };
+    const first = sd.slice(0, 140);
+    const rad = first.map((s) => Math.hypot(s.vx, s.vz) / s.k), up = first.map((s) => s.vy / s.k);
+    // 方位是否铺满一圈: 把第一发的 140 根按方位分成 12 个 30° 扇区, 每个扇区里都有
+    const sect = new Array(12).fill(0);
+    for (const s of first) sect[Math.floor((((Math.atan2(s.vz, s.vx) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2)) * 12)]++;
+    const T = g.fwCurtain.tune;
+    return { out, k, kk: sd[0].k, rad0: Math.min(...rad), rad1: Math.max(...rad), up0: Math.min(...up), up1: Math.max(...up), sectMin: Math.min(...sect), sectMax: Math.max(...sect), tune: { radial: T.radial, up: T.up, g: T.g, drag: T.drag, scale: T.scale },
+      alive: g.fwCurtain.stats().alive, shells: g.fwCurtain.stats().shells };
   }, BURST);
-  check("B2 每次爆裂经 fireworks → onCurtain → fw_curtain 出生 84 根枝条, 七色各一发: 颜色下标 = 壳体的下标",
-    cols.out.every((o) => o.ok && o.added === 84 && o.colors.length === 1 && o.colors[0] === o.ci) && cols.alive === 588 && cols.shells === 7,
+  check("B2 每次爆裂经 fireworks → onCurtain → fw_curtain 出生 140 根枝条, 七色各一发: 颜色下标 = 壳体的下标",
+    cols.out.every((o) => o.ok && o.added === 140 && o.colors.length === 1 && o.colors[0] === o.ci) && cols.alive === 980 && cols.shells === 7,
     cols.out.map((o) => `${o.ci}:${o.added}根/色${o.colors.join("")}`).join(" "));
-  check(`B3 口径: 炸点离镜头 ${Math.round(cols.k * 140)}m → 口径 ${cols.kk.toFixed(3)}, 竖直初速 = 基准 32–48 米/秒 × 口径`,
-    near(cols.kk, cols.k, 0.002) && cols.up0 >= 32 && cols.up1 <= 48, `口径 ${cols.kk.toFixed(3)} (应为 ${cols.k.toFixed(3)}), 竖直初速折回口径 140m 后 ${cols.up0.toFixed(1)}–${cols.up1.toFixed(1)} 米/秒`);
+  // 普通雨帘的配方 (fireworks.js RECIPES.rain): 横向 3–9 米/秒、竖直 1–3 米/秒、g 14、drag 0.5 —— 这里写死一份, 核对七彩雨帘确实是照它来的
+  const RAIN = { sp: [3, 9], up: [1, 3], g: 14, drag: 0.5 };
+  check(`B3 与普通雨帘同一副轮廓: 炸点离镜头 ${Math.round(cols.k * 140)}m → 口径 ${cols.kk.toFixed(3)}; 初速 = 雨帘的配方 × 1.4 × 口径 (径向 ${(RAIN.sp[0] * 1.4).toFixed(1)}–${(RAIN.sp[1] * 1.4).toFixed(1)}、竖直 ${(RAIN.up[0] * 1.4).toFixed(1)}–${(RAIN.up[1] * 1.4).toFixed(1)} 米/秒), 重力 / 阻尼同雨帘, 140 根的方位铺满一圈`,
+    near(cols.kk, cols.k, 0.002) && cols.rad0 >= RAIN.sp[0] * 1.4 - 0.05 && cols.rad1 <= RAIN.sp[1] * 1.4 + 0.05 && cols.up0 >= RAIN.up[0] * 1.4 - 0.05 && cols.up1 <= RAIN.up[1] * 1.4 + 0.05 &&
+      cols.tune.radial[0] === RAIN.sp[0] && cols.tune.radial[1] === RAIN.sp[1] && cols.tune.up[0] === RAIN.up[0] && cols.tune.up[1] === RAIN.up[1] && cols.tune.g === RAIN.g && cols.tune.drag === RAIN.drag && cols.tune.scale === 1.4 && cols.sectMin >= 6,
+    `口径 ${cols.kk.toFixed(3)} (应为 ${cols.k.toFixed(3)}); 折回口径 140m 后径向初速 ${cols.rad0.toFixed(1)}–${cols.rad1.toFixed(1)}、竖直 ${cols.up0.toFixed(1)}–${cols.up1.toFixed(1)} 米/秒; 12 个 30° 扇区里各 ${cols.sectMin}–${cols.sectMax} 根`);
   await page.waitForTimeout(500);
   const pools = await page.evaluate(() => window.__game.fireworks.stats());
   check("B4 七彩雨帘不占星体池与余烬池 (枝条与烟都在它自己的面片带里)", pools.stars === 0 && pools.strobes === 0 && pools.embers === 0 && pools.alive === 0,
@@ -196,8 +206,8 @@ if (page && ONLY.has("B") && !ONLY.has("C")) { await page.context().close(); pag
 // 亮区跟着燃料走 (用户确认的原理): 发光的只有枝头和它身后一小段尾; 走过的路上只剩不发光的烟, 烟只被附近的枝头照亮。
 // 做法: 把烟花与七彩雨帘的时钟定格在「出生时刻 + 年龄」再截图 (截图本身要一两百毫秒, 实时等年龄拍不准头 0.3 秒),
 //       每个年龄拍「有 / 无七彩雨帘」一对, 在按轨迹公式算出来的位置上逐点比较亮度。
-// 分两层验: 整朵在 120m 外只有约 90×110 像素、84 根枝条挤在一起, 没法在整朵里按位置验「每根枝条」的规则 (采到的是邻居) ——
-//       整朵 → 数量上的时间线 + 根部先亮后灭 + 同一位置随时间的变化; 每根枝条的规则 → 三根互不遮挡的枝条单独验
+// 分两层验: 整朵在 120m 外只有约 100×250 像素、140 根枝条的前后两层在屏幕上叠在一起, 没法在整朵里按位置验「每根枝条」的规则 (采到的是邻居) ——
+//       整朵 → 数量上的时间线 + 根部先亮后灭 + 同一位置随时间的变化; 每根枝条的规则 → 左右分开的两根枝条单独验
 if (ONLY.has("C")) {
   await setS(page, "bloomStrength", 0);   // 像素判据要干净: 关掉辉光 (亮点的光晕会扩散到轨迹之外)
   await drain(page);
@@ -221,8 +231,8 @@ if (ONLY.has("C")) {
         frames: window.__frames, hide: !!window.__hide, vis: g.fwCurtain.mesh.visible };
     };
     const T = g.fwCurtain.tune, V = g.camera.position.constructor;
-    // 与顶点着色器同式的轨迹: 竖直方向受重力和线性阻尼, 横向匀速
-    window.__posAt = (s, p0, v0, k) => { const e = (1 - Math.exp(-T.drag * s)) / T.drag, gk = T.g * k / T.drag; return [p0[0] + v0[0] * s, p0[1] + v0[1] * e + gk * (e - s), p0[2] + v0[2] * s]; };
+    // 与顶点着色器同式的轨迹: 三个方向都受线性阻尼, 竖直方向再有重力 (与普通雨帘星体的积分同解)
+    window.__posAt = (s, p0, v0, k) => { const e = (1 - Math.exp(-T.drag * s)) / T.drag, gk = T.g * k / T.drag; return [p0[0] + v0[0] * e, p0[1] + v0[1] * e + gk * (e - s), p0[2] + v0[2] * e]; };
     window.__proj = (p) => { const v = new V(p[0], p[1], p[2]).project(g.camera); return [(v.x * 0.5 + 0.5) * W, (-v.y * 0.5 + 0.5) * H]; };
     window.__W = W; window.__H = H;
   });
@@ -304,70 +314,67 @@ if (ONLY.has("C")) {
   const stat = (arr) => (arr && arr.length ? { n: arr.length, mean: arr.reduce((a, q) => a + q.mean, 0) / arr.length, max: Math.max(...arr.map((q) => q.max)) } : { n: 0, mean: 0, max: 0 });
   const root = await page.evaluate((B) => window.__proj([B.x, B.y, B.z]), BURST);
 
-  // C0 数量上的时间线 (整朵 ≈ 5.2 秒: 枝头寿命 2.9–4.25 秒 —— 每发 3.42–3.78 秒 × 每根 0.86–1.12, 烟再留 1.6 秒)
-  //    断言落在确定的时刻上: 4.0 秒时还亮的恰好是寿命超过 4 秒的那几颗 (至多三成半; 寿命是随机的, 所以按这发自己的寿命数);
-  //    4.6 秒全熄; 6 秒连烟也没了
+  // C0 数量上的时间线 (整朵最晚 5.5 秒: 枝头寿命 2.7–3.9 秒 = 每发 3.3 秒 ×(0.95–1.05) × 每根 (0.86–1.12), 烟再留 1.6 秒)
+  //    枝头的寿命是随机的, 所以断言落在确定的时刻上: 4.0 秒时全部熄完 (最长 3.89 秒)、烟都还在 (最短 2.70 + 1.6 秒); 6 秒连烟也没了
   await setS(page, "fireworkSmoke", 100); await setS(page, "fireworkBright", 100);
   const sp0 = await spawnAt(0);
   const tl = [];
-  for (const a of [0.3, 0.9, 1.8, 4, 4.6, 6]) {
+  for (const a of [0.3, 0.9, 1.8, 4, 6]) {
     await freeze(a);
     tl.push({ a, ...(await cst(page)), ...(await snap()) });
   }
   const at = (a) => tl.find((q) => q.a === a);
-  const nLife = (a) => sp0.lives.filter((l) => l > a).length;   // 这一发里寿命超过 a 秒的枝头数
-  check("C0 整朵的时间线: 1.8 秒内 84 颗枝头都亮着; 4.0 秒时至少六成半已熄 (还亮的正是寿命超过 4 秒的那几颗)、烟还在; 4.6 秒枝头全熄 (寿命 2.9–4.25 秒)、只剩烟; 6 秒全部消失",
-    sp0.n === 84 && Math.abs(sp0.born) < 0.02 && sp0.lives.every((l) => l >= 2.9 && l <= 4.25) &&
-      [0.3, 0.9, 1.8].every((a) => at(a).burning === 84 && at(a).alive === 84) &&
-      at(4).alive === 84 && at(4).burning === nLife(4) && at(4).burning <= 35 &&
-      at(4.6).burning === 0 && at(4.6).alive > 0 && at(6).alive === 0 && at(6).inst === 0,
-    `枝头寿命 ${Math.min(...sp0.lives).toFixed(2)}–${Math.max(...sp0.lives).toFixed(2)} 秒 (寿命超过 4 秒的 ${nLife(4)} 颗) | 炸开后立刻 ${fmt(sp0)} | ` +
+  check("C0 整朵的时间线: 1.8 秒内 140 颗枝头都亮着; 4.0 秒时枝头全熄 (寿命 2.7–3.9 秒)、只剩烟; 6 秒全部消失",
+    sp0.n === 140 && Math.abs(sp0.born) < 0.02 && sp0.lives.every((l) => l >= 2.7 && l <= 3.9) &&
+      [0.3, 0.9, 1.8].every((a) => at(a).burning === 140 && at(a).alive === 140) &&
+      at(4).alive === 140 && at(4).burning === 0 && at(6).alive === 0 && at(6).inst === 0,
+    `枝头寿命 ${Math.min(...sp0.lives).toFixed(2)}–${Math.max(...sp0.lives).toFixed(2)} 秒 | 炸开后立刻 ${fmt(sp0)} | ` +
     tl.map((q) => `${q.a}s 枝头 ${q.burning}/在场 ${q.alive} (出生偏移 ${q.born}, 模块时钟 +${q.fwClock})`).join(" | "));
 
-  // C1 根部先亮、随后熄灭 (整朵): 炸开后 0.05 秒炸点上方是一个亮团 (所有枝头都还挤在这里, 已经升了约 1.5m);
-  //    1.0 秒 / 1.8 秒时枝头都在顶点附近, 炸点那一带回到夜空的亮度 (枝头走了, 那里没有烟)
-  const sp1 = await spawnAt(2);
-  const p005 = await pair(0.05, "root0.05"), p10 = await pair(1.0), p18 = await pair(1.8);
-  const r005 = stat((await measure(p005, [{ i: 0, nm: "r", p: [root[0], root[1] - 8] }], 14)).r);
-  const r10 = stat((await measure(p10, [{ i: 0, nm: "r", p: root }], 6)).r);
-  const r18 = stat((await measure(p18, [{ i: 0, nm: "r", p: root }], 6)).r);
-  check("C1 亮区跟着燃料走 · 根部: 炸开后 0.05 秒炸点上是一个亮团 (所有枝头都还挤在这里), 1.0 秒和 1.8 秒时炸点那一带已经熄灭 (枝头走了, 那里没有烟)",
-    sp1.n === 84 && Math.abs(sp1.born) < 0.02 && r005.max >= 90 && Math.abs(r10.mean) <= 10 && Math.abs(r18.mean) <= 10,
-    `炸点处「有 − 无」的亮度: 0.05 秒 峰值 +${r005.max.toFixed(0)}; 1.0 秒 均值 ${r10.mean.toFixed(1)}; 1.8 秒 均值 ${r18.mean.toFixed(1)} | 第二发 (解冻后 → 炸开后): ${fmt(sp1.pre)} → ${fmt(sp1)}`);
+  // C1 根部先亮、随后熄灭 (整朵): 炸开后 0.05 秒炸点上是一个亮团 (所有枝头都还挤在这里, 峰值顶到接近白); 1.5 秒时枝头散到了伞沿,
+  //    那里只剩伞盖正中叠起来的烟 —— 不再有饱和的亮点, 同一个窗口的峰值不到当时的六成 (烟是半透明的, 但叠得厚时均值并不低, 所以看峰值)
+  const sp1 = await spawnAt(0);   // 深红: 烟偏暗, 0.05 秒的白亮团与 1.5 秒的烟拉得开 (琥珀的烟本身就亮, 峰值只差四成)
+  const p005 = await pair(0.05, "root0.05"), p15 = await pair(1.5, "root1.5");
+  const r005 = stat((await measure(p005, [{ i: 0, nm: "r", p: root }], 6)).r);
+  const r15 = stat((await measure(p15, [{ i: 0, nm: "r", p: root }], 6)).r);
+  check("C1 亮区跟着燃料走 · 根部: 炸开后 0.05 秒炸点上是一个亮团 (所有枝头都还挤在这里), 1.5 秒时枝头散到伞沿、炸点那一带只剩伞盖的烟 (不再有饱和的亮点: 峰值不到当时的六成)",
+    sp1.n === 140 && Math.abs(sp1.born) < 0.02 && r005.mean >= 120 && r005.max >= 180 && r15.max <= 0.6 * r005.max,
+    `炸点处「有 − 无」的亮度: 0.05 秒 均值 +${r005.mean.toFixed(0)} / 峰值 +${r005.max.toFixed(0)}; 1.5 秒 均值 +${r15.mean.toFixed(1)} / 峰值 +${r15.max.toFixed(0)} | 第二发 (解冻后 → 炸开后): ${fmt(sp1.pre)} → ${fmt(sp1)}`);
 
-  // ---- 每根枝条的规则: 直接给 fw_curtain 两根互不遮挡的枝条 (左右对称; 竖直初速 40 米/秒, 横向 右 30 / 左 40 米/秒) ----
-  // 同侧不同横向速度的几根会相交 (慢的那根的下落段穿过快的那根的上升段, 按位置没法归因), 所以左右分开、速度拉开
-  const SPARSE_V = [0, 40, 30, 0, 40, -40];
+  // ---- 每根枝条的规则: 直接给 fw_curtain 左右分开的两根枝条 (口径 1; 竖直初速 2.8 米/秒, 径向 右 / 左各 18 米/秒, 比配方里最快的还快, 两根分得开) ----
+  // 炸点抬到 BURST 上方 26m: 新形态的枝条往下垂, 3.6 秒后落到炸点下约 50 米, 不抬高会落到近处树影的后面
+  const SPARSE_AT = { x: BURST.x, y: BURST.y + 26, z: BURST.z };
+  const SPARSE_V = [0, 2.8, 18, 0, 2.8, -18];
   const sparse = async (color) => {
     await unfreeze();
     await page.evaluate(([B, color, v]) => {
       window.__t0 = window.__lastEl;   // 直接给渲染模块出生数据: 出生时刻 = 时钟的当前值 (同 spawnAt)
       window.__game.fwCurtain.spawn({ x: B.x, y: B.y, z: B.z, t: window.__t0, k: 1, color, life: 3.6, v });
-    }, [BURST, color, SPARSE_V]);
+    }, [SPARSE_AT, color, SPARSE_V]);
   };
-  // 两根枝条的轨迹 (屏幕像素, 每 0.02 秒一个采样点, 记下是第几秒走过的) 与各自的顶点时刻
-  const tracks = (age) => page.evaluate((age) => {
-    const g = window.__game, T = g.fwCurtain.tune, out = [];
+  // 两根枝条的轨迹 (屏幕像素, 每 0.02 秒一个采样点, 记下是第几秒走过的; 一直算到 upTo 秒, 可以超过定格的年龄 = 枝头还没走到的那段)
+  const tracks = (upTo) => page.evaluate((upTo) => {
+    const g = window.__game, out = [];
     for (const s of g.fwCurtain.strands()) {
       const p0 = [s.x, s.y, s.z], v0 = [s.vx, s.vy, s.vz], pts = [];
-      for (let t = 0; t <= age + 1e-6; t += 0.02) pts.push([t, window.__proj(window.__posAt(t, p0, v0, s.k))]);
-      out.push({ apex: Math.log(1 + (T.drag * s.vy) / s.k / T.g) / T.drag, pts });
+      for (let t = 0; t <= upTo + 1e-6; t += 0.02) pts.push([t, window.__proj(window.__posAt(t, p0, v0, s.k))]);
+      out.push({ pts });
     }
     return out;
-  }, age);
+  }, upTo);
   // 在一对图上找出「有 − 无」明显变亮的像素, 逐个量它离「该亮的线段」(good) 与「不该亮的线段」(bad) 的最近距离。
-  // 只看轨迹附近 (离任一轨迹采样点 ≤ reach 像素): 雾只可能在下落段附近, 别处的闪灯 / 灵火与这项无关, 不混进读数。
+  // 只看轨迹附近 (离任一轨迹采样点 ≤ reach 像素): 烟 / 亮线只可能在轨迹附近, 别处的闪灯 / 灵火与这项无关, 不混进读数。
   // 规则用名字传 (opt 要能序列化进页面, 不能带函数):
   //   rule "tail"  (亮线): good = 头身后 opt.from 秒之后走过的线段; 亮像素须在它 opt.r 像素内
-  //   rule "smoke" (烟):   good = 顶点之后的线段 (着色器里烟的闸门从顶点起 0.3 秒内放开); bad = 上升段 (0.15 秒到顶点前 0.1 秒);
-  //                        雾像素须在 good 的 rGood 像素内、且不比离 bad 更近 (容许 margin 像素)
-  // 返回: hit / ok / nBad / bad (越界样例) / per (每根枝条名下的命中像素数) / riseMax (上升段中线上的最大读数) / box
+  //   rule "smoke" (烟):   good = 枝头走过的线段 (t ≤ opt.age); bad = 枝头还没走到的线段 (t > opt.age + 0.05);
+  //                        雾像素须在 good 的 rGood 像素内、且不比离 bad 更近 (容许 margin 像素) → 烟不领先于枝头
+  // 返回: hit / ok / nBad / bad (越界样例) / per (每根枝条名下的命中像素数) / box
   const classify = ([on, off], tr, opt) => page.evaluate(async ([on, off, tr, opt, loadSrc]) => {
     const load = eval(`(${loadSrc})`);
     const A = (await load(on)).d, B = (await load(off)).d, W = window.__W, H = window.__H;
     const lum = (d, x, y) => { const i = (y * W + x) * 4; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; };
     const reach = (opt.ribbon ? opt.rGood : opt.r) + 8;
-    const all = tr.flatMap((s) => s.pts.map((q) => q[1]));
+    const all = tr.flatMap((s) => s.pts.filter((q) => q[0] <= opt.age + 1e-6).map((q) => q[1]));   // 搜索范围只跟着走过的那段铺开
     const x0 = Math.max(4, Math.floor(Math.min(...all.map((p) => p[0])) - reach)), x1 = Math.min(W - 5, Math.ceil(Math.max(...all.map((p) => p[0])) + reach));
     const y0 = Math.max(4, Math.floor(Math.min(...all.map((p) => p[1])) - reach)), y1 = Math.min(H - 5, Math.ceil(Math.max(...all.map((p) => p[1])) + reach));
     const BW = x1 - x0 + 1;
@@ -392,58 +399,59 @@ if (ONLY.has("C")) {
       tr.forEach((s, si) => {
         for (const [t, p] of s.pts) {
           const q = (x - p[0]) ** 2 + (y - p[1]) ** 2;
-          if (opt.rule === "tail" ? t >= opt.from : t >= s.apex) { if (q < dGood) { dGood = q; iGood = si; } }
-          else if (opt.rule === "smoke" && t >= 0.15 && t <= s.apex - 0.1) { if (q < dBad) dBad = q; }
+          if (opt.rule === "tail" ? t >= opt.from : t <= opt.age) { if (q < dGood) { dGood = q; iGood = si; } }
+          else if (opt.rule === "smoke" && t > opt.age + 0.05) { if (q < dBad) dBad = q; }
         }
       });
       const g2 = Math.sqrt(dGood), b2 = Math.sqrt(dBad);
       const okPix = opt.ribbon ? g2 <= opt.rGood && g2 <= b2 + opt.margin : g2 <= opt.r;
       if (okPix) { ok++; per[iGood]++; } else bad.push([x, y, Math.round(g2), isFinite(b2) ? Math.round(b2) : -1]);
     }
-    // 上升段中线上的读数 (只对烟): 每 0.04 秒取一点, 5×5 窗内「有 − 无」的均值; 取绝对值的最大值
-    let riseMax = 0, riseN = 0;
-    if (opt.rule === "smoke") {
-      for (const s of tr) for (let t = 0.2; t <= s.apex - 0.15; t += 0.04) {
-        const p = s.pts[Math.round(t / 0.02)][1], cx = Math.round(p[0]), cy = Math.round(p[1]);
-        let s2 = 0;
-        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) s2 += lum(A, cx + dx, cy + dy) - lum(B, cx + dx, cy + dy);
-        riseMax = Math.max(riseMax, Math.abs(s2 / 25)); riseN++;
-      }
-    }
-    return { hit, ok, nBad: bad.length, bad: bad.slice(0, 6), per, riseMax: +riseMax.toFixed(1), riseN, box: [x0, y0, x1, y1] };
+    return { hit, ok, nBad: bad.length, bad: bad.slice(0, 6), per, box: [x0, y0, x1, y1] };
   }, [on, off, tr, opt, load.toString()]);
+  const minMean = (arr, k) => Math.min(...(arr ?? []).map((q) => q[k]));
+  const worstAbs = (arr) => Math.max(0, ...(arr ?? []).flatMap((q) => [Math.abs(q.mean), Math.abs(q.max)]));
 
-  // C2 亮线只有枝头的尾 (关掉烟): 2.4 秒时所有变亮的像素都落在「枝头身后 0.4 秒内走过的轨迹」的 3 像素内 (两根枝条各自都有); 上升段一带没有亮线
+  // C2 亮线只有枝头的尾 (关掉烟): 2.4 秒时所有变亮的像素都落在「枝头身后 0.4 秒内走过的轨迹」的 3 像素内 (两根枝条各自都有); 枝头前面一带没有亮线。
+  //    新形态的枝头这时约 26 米/秒, 尾长约 10 米; 亮线只有 1 像素多宽、亮度沿尾按平方衰减, 每根数得出来的是靠枝头那一截的 30 个上下
   await setS(page, "fireworkSmoke", 0);
-  await sparse(2);   // 黄色: 亮, 好认
-  const trL = await tracks(2.4);
-  const cl2 = await classify(await pair(2.4, "lines2.4"), trL, { th: 50, r: 3, rule: "tail", from: 2.4 - 0.4 });
-  check(`C2 亮区跟着燃料走 · 亮线 (两根枝条, 关掉烟): 2.4 秒时轨迹附近 ${cl2.hit} 个变亮的像素里 ${cl2.ok} 个 (${((100 * cl2.ok) / Math.max(1, cl2.hit)).toFixed(1)}%) 落在枝头身后 0.4 秒内走过的轨迹的 3 像素内 (左 / 右各 ${cl2.per.join(" / ")} 个); 上升段一带没有亮线`,
-    cl2.hit >= 150 && cl2.per.every((n) => n >= 40) && cl2.nBad <= Math.max(6, 0.02 * cl2.hit),
+  await sparse(2);   // 琥珀: 亮, 好认
+  const AGE_L = 2.4;
+  const trL = await tracks(AGE_L);
+  const cl2 = await classify(await pair(AGE_L, "lines2.4"), trL, { th: 50, r: 3, rule: "tail", from: AGE_L - 0.4, age: AGE_L });
+  check(`C2 亮区跟着燃料走 · 亮线 (两根枝条, 关掉烟): ${AGE_L} 秒时轨迹附近 ${cl2.hit} 个变亮的像素里 ${cl2.ok} 个 (${((100 * cl2.ok) / Math.max(1, cl2.hit)).toFixed(1)}%) 落在枝头身后 0.4 秒内走过的轨迹的 3 像素内 (左 / 右各 ${cl2.per.join(" / ")} 个); 枝头前面一带没有亮线`,
+    cl2.hit >= 40 && cl2.per.every((n) => n >= 15) && cl2.nBad <= Math.max(6, 0.02 * cl2.hit),
     cl2.nBad ? `越界的亮像素 ${cl2.nBad} 个 (坐标 / 离该亮线段 / 离不该亮线段的像素距离), 例如 ${JSON.stringify(cl2.bad)}` : `无越界 (搜索范围 x ${cl2.box[0]}–${cl2.box[2]}, y ${cl2.box[1]}–${cl2.box[3]})`);
 
-  // C3 烟只跟着过了顶点的下落段 (关掉亮度, 只剩烟): 2.0 秒时轨迹附近的雾像素都在「过了顶点 (约 1.1 秒) 之后走过的轨迹」的 40 像素内,
-  //    且不比离上升段更近; 上升段中线上的亮度差 ≈ 0。取 2.0 秒不取更晚: 雾带在枝头走过 1.5 秒后长到全宽 (半宽最多约 56 像素),
-  //    那时顶点旁的雾会盖进自身上升段的归属范围; 2.0 秒时顶点附近的雾带还窄 (半宽 ≤ 31 像素), 与上升段分得开
-  await setS(page, "fireworkSmoke", 100); await setS(page, "fireworkBright", 0);
-  await sparse(0);  // 红: 烟是鲑红, 和蓝紫色的夜空拉得开
-  const trS = await tracks(2.0);
-  const cl3 = await classify(await pair(2.0, "smoke2.0"), trS, { th: 6, mean: true, ribbon: true, rGood: 40, margin: 6, rule: "smoke" });
-  check(`C3 亮区跟着燃料走 · 烟 (两根枝条, 关掉亮度): 2.0 秒时轨迹附近 ${cl3.hit} 个雾像素里 ${cl3.ok} 个 (${((100 * cl3.ok) / Math.max(1, cl3.hit)).toFixed(1)}%) 落在过了顶点之后走过的轨迹的 40 像素内、且不比离上升段更近 (左 / 右各 ${cl3.per.join(" / ")} 个); 上升段中线 (取 ${cl3.riseN} 点) 上「有 − 无」最大 ${cl3.riseMax} (≤ 6 = 没有烟)`,
-    cl3.hit >= 600 && cl3.per.every((n) => n >= 150) && cl3.nBad <= 6 + 0.01 * cl3.hit && cl3.riseMax <= 6,
-    cl3.nBad ? `越界的雾像素 ${cl3.nBad} 个 (坐标 / 离下落段 / 离上升段), 例如 ${JSON.stringify(cl3.bad)}` : `全部归下落段 (搜索范围 x ${cl3.box[0]}–${cl3.box[2]}, y ${cl3.box[1]}–${cl3.box[3]})`);
+  // C3 烟不领先于枝头 (关掉亮度, 只剩烟): 2.4 秒时
+  //    ① 枝头走过的线段上有烟: 线段上 0.9 / 1.2 / 1.5 / 1.8 秒走过的位置「有 − 无」都 > 0
+  //    ② 枝头还没走到的地方没有烟: 同一条线往后 2.6 / 2.9 / 3.2 / 3.5 秒的位置「有 − 无」≈ 0
+  //    ③ 轨迹附近的雾像素都在走过的线段的烟带宽度内, 且不比离没走到的那段更近
+  //    单根枝条的烟很淡 (每根透明度 0.045), 这一项把「烟花烟雾」拉到 200% 再量
+  await setS(page, "fireworkSmoke", 200); await setS(page, "fireworkBright", 0);
+  await sparse(2);  // 琥珀: 烟是土黄, 比深红的烟亮, 好量
+  const AGE_S = 2.4;
+  const trS = await tracks(AGE_S + 1.2);
+  const pr = await pair(AGE_S, "smoke2.4");
+  const walked = await measure(pr, await points([0.9, 1.2, 1.5, 1.8].map((s) => ["w", s])), 2);
+  const ahead = await measure(pr, await points([2.6, 2.9, 3.2, 3.5].map((s) => ["a", s])), 2);
+  const cl3 = await classify(pr, trS, { th: 3, mean: true, ribbon: true, rGood: 48, margin: 6, rule: "smoke", age: AGE_S });
+  check(`C3 亮区跟着燃料走 · 烟不领先于枝头 (两根枝条, 关掉亮度, 烟 200%): ${AGE_S} 秒时枝头走过的线段上有烟 (8 个位置「有 − 无」均值 +${stat(walked.w).mean.toFixed(1)}, 最淡 +${minMean(walked.w, "mean").toFixed(1)}); 没走到的地方没有烟 (往后 8 个位置最大 ${worstAbs(ahead.a).toFixed(1)}); 轨迹附近 ${cl3.hit} 个雾像素里 ${cl3.ok} 个 (${((100 * cl3.ok) / Math.max(1, cl3.hit)).toFixed(1)}%) 归走过的线段 (左 / 右各 ${cl3.per.join(" / ")} 个)`,
+    walked.w?.length === 8 && ahead.a?.length === 8 && stat(walked.w).mean >= 2.5 && minMean(walked.w, "mean") >= 1 && worstAbs(ahead.a) <= 2 &&
+      cl3.hit >= 1500 && cl3.per.every((n) => n >= 500) && cl3.nBad <= 6 + 0.01 * cl3.hit,
+    cl3.nBad ? `越界的雾像素 ${cl3.nBad} 个 (坐标 / 离走过的线段 / 离没走到的线段), 例如 ${JSON.stringify(cl3.bad)}` : `全部归走过的线段 (搜索范围 x ${cl3.box[0]}–${cl3.box[2]}, y ${cl3.box[1]}–${cl3.box[3]})`);
 
-  // C4 头熄了烟失去照明、变淡但还在, 随后一起消失 (整朵, 只量烟): 同一批位置 (各枝条第 2 秒走过的) 「有 − 无」的亮度
-  //    2.6 秒 (枝头刚走过 0.6 秒) → 4.6 秒 (枝头全熄) → 6 秒
+  // C4 头熄了烟失去照明、变淡但还在, 随后一起消失 (整朵, 只量烟): 同一批位置 (各枝条第 1.2 秒走过的, 伞盖的肩部) 「有 − 无」的亮度
+  //    2.0 秒 (枝头还亮着, 烟被照亮) → 3.6 秒 (枝头大多已熄) → 6 秒
   await setS(page, "fireworkSmoke", 100);   // 「烟花亮度」仍是 0 (C3 设的): 亮线与枝头不画, 只量烟
   const sp4 = await spawnAt(0);
-  const hp = await points([["h", 2.0]]);
-  const q26 = await pair(2.6), q46 = await pair(4.6), q60 = await pair(6);
-  const b26 = await measure(q26, hp), b46 = await measure(q46, hp), b60 = await measure(q60, hp);
-  const lit26 = stat(b26.h).mean, dim46 = stat(b46.h).mean, gone = b60.h ?? [];
-  check(`C4 头熄了烟变淡、再一起消失: 同一批位置「有 − 无」的亮度 2.6 秒 +${lit26.toFixed(1)} → 4.6 秒 (枝头全熄) +${dim46.toFixed(1)} (不到之前的 65%, 但仍看得见) → 6 秒 ${gone.length ? Math.max(...gone.map((q) => Math.max(q.mean, -q.mean, q.max, -q.max))).toFixed(1) : "-"} (整朵消失)`,
-    sp4.n === 84 && hp.length === 84 && lit26 >= 8 && dim46 >= 3 && dim46 <= 0.65 * lit26 && gone.every((q) => Math.abs(q.mean) <= 2 && Math.abs(q.max) <= 12),
-    `取样 ${hp.length} 个位置; 定格时 ${[q26, q46, q60].map((q) => fmt(q[2])).join("; ")}`);
+  const hp = await points([["h", 1.2]]);
+  const q20 = await pair(2), q36 = await pair(3.6), q60 = await pair(6);
+  const b20 = await measure(q20, hp), b36 = await measure(q36, hp), b60 = await measure(q60, hp);
+  const lit20 = stat(b20.h).mean, dim36 = stat(b36.h).mean, gone = b60.h ?? [];
+  check(`C4 头熄了烟变淡、再一起消失: 同一批位置「有 − 无」的亮度 2.0 秒 +${lit20.toFixed(1)} → 3.6 秒 (枝头大多已熄) +${dim36.toFixed(1)} (不到之前的 65%, 但仍看得见) → 6 秒 ${gone.length ? worstAbs(gone).toFixed(1) : "-"} (整朵消失)`,
+    sp4.n === 140 && hp.length === 140 && lit20 >= 8 && dim36 >= 3 && dim36 <= 0.65 * lit20 && gone.every((q) => Math.abs(q.mean) <= 2 && Math.abs(q.max) <= 12),
+    `取样 ${hp.length} 个位置; 定格时 ${[q20, q36, q60].map((q) => fmt(q[2])).join("; ")}`);
   await page.evaluate(() => { window.__freezeAt = null; window.__hide = false; });
   await page.context().close();
   page = null;
@@ -522,8 +530,8 @@ if (ONLY.has("E")) {
   });
   check("E1 层序: 星空 (-1) → 雨帘的雾 (-0.5) → 火星与枝头 (0); 雾是预乘 alpha 的普通混合, 枝头是加色",
     ord.starPts > 200 && ord.stars === -1 && ord.curtain === -0.5 && ord.sparks === 0 && ord.tips === 0 && ord.premult === true && ord.tipsBlend === 2, JSON.stringify(ord));
-  // E2 雾盖得住星星 (像素): 在雾的后面放一颗临时的小白点 (照星空的画法: 同一种材质、同样的层序), 定格到 3.2 秒,
-  //    比较「有雾 / 无雾」时这颗点的像素 —— 雾在它前面, 它的蓝色分量应当被鲑红色的雾压掉一截
+  // E2 雾盖得住星星 (像素): 在雾的后面放一颗临时的小白点 (照星空的画法: 同一种材质、同样的层序), 定格到 2.0 秒,
+  //    比较「有雾 / 无雾」时这颗点的像素 —— 雾在它前面, 它的蓝色分量应当被深红色的雾压掉一截
   await p3.evaluate(() => {
     const g = window.__game;
     g.player.update = () => {};   // 冻结相机 (同 C 段)
@@ -532,18 +540,23 @@ if (ONLY.has("E")) {
     g.fwCurtain.update = (dt, el) => { window.__lastClockCu = window.__freezeAt ?? el; window.__origUpd.cu(dt, window.__lastClockCu); if (window.__hide) { g.fwCurtain.mesh.visible = false; g.fwCurtain.tips.visible = false; } };
   });
   await p3.waitForFunction(() => window.__lastClock > 0 && window.__lastClock === window.__lastEl, null, { timeout: 15000 });   // 走过几帧, 时钟是真实时间
-  await p3.evaluate((B) => { window.__t0 = window.__lastClock; window.__game.fireworks.debugBurst("curtain", B.x, B.y, B.z, 0); }, BURST);   // 出生时刻 = 烟花模块手里的时钟
-  await p3.evaluate(() => { window.__freezeAt = window.__t0 + 3.2; });
+  // 这一发直接交给渲染模块, 用模块自己的生成规则 (curtainPlan: 伞形, 140 根), 口径照炸点距离算; 出生时刻 = 时钟的当前值。
+  // 定格到 2.0 秒: 那时伞盖正中 (炸点) 叠着全部烟带的起始段, 是整朵烟最厚的地方 (3 秒以后烟已经淡下去, 盖不满)
+  await p3.evaluate(async (B) => {
+    const m = await import("/src/fx/fw_curtain.js"), g = window.__game;
+    const k = Math.max(0.5, Math.min(2.4, g.camera.position.distanceTo({ x: B.x, y: B.y, z: B.z }) / 140)), plan = m.curtainPlan(m.CURTAIN_DEFAULTS, 0);
+    window.__t0 = window.__lastClock;
+    g.fwCurtain.spawn({ x: B.x, y: B.y, z: B.z, t: window.__t0, k, color: 0, life: plan.life, v: plan.v });
+  }, BURST);
+  await p3.evaluate(() => { window.__freezeAt = window.__t0 + 2.0; });
   await p3.waitForFunction(() => window.__lastClock === window.__freezeAt && window.__lastClockCu === window.__freezeAt, null, { timeout: 15000 });   // 两个模块都拿到了定格的时钟
   await p3.waitForTimeout(60);
-  const starPos = await p3.evaluate(() => {
-    const g = window.__game, T = g.fwCurtain.tune, V = g.camera.position.constructor, eye = g.camera.position;
-    // 雾最密的地方 ≈ 各枝条在第 2 秒走过的位置的重心; 小白点放在同一视线上再远 60m —— 必须在雾的后面:
+  const starPos = await p3.evaluate((B) => {
+    const g = window.__game, V = g.camera.position.constructor, eye = g.camera.position;
+    // 雾最厚的地方 = 炸点 (伞盖正中); 小白点放在同一视线上再远 60m —— 必须在雾的后面:
     // 星空的材质写深度, 贴在雾里的话雾的片元过不了深度测试, 根本画不到它上面
-    const c = [0, 0, 0];
+    const c = [B.x, B.y, B.z];
     const sd = g.fwCurtain.strands();
-    for (const s of sd) { const e = (1 - Math.exp(-T.drag * 2)) / T.drag, gk = T.g * s.k / T.drag; c[0] += s.x + s.vx * 2; c[1] += s.y + s.vy * e + gk * (e - 2); c[2] += s.z + s.vz * 2; }
-    for (let i = 0; i < 3; i++) c[i] /= sd.length;
     const L = Math.hypot(c[0] - eye.x, c[1] - eye.y, c[2] - eye.z), hazeD = L;
     for (let i = 0; i < 3; i++) c[i] = eye.getComponent(i) + ((c[i] - eye.getComponent(i)) / L) * (L + 60);
     const stars = window.__stars;
@@ -558,7 +571,7 @@ if (ONLY.has("E")) {
     window.__star = star;
     const v = new V(c[0], c[1], c[2]).project(g.camera);
     return [(v.x * 0.5 + 0.5) * window.innerWidth, (-v.y * 0.5 + 0.5) * window.innerHeight, Math.round(hazeD), sd.length];
-  });
+  }, BURST);
   await p3.waitForTimeout(120);
   await p3.screenshot({ path: `${outDir}/E_star_on.png` });
   const sOn = (await p3.screenshot()).toString("base64");
@@ -578,7 +591,7 @@ if (ONLY.has("E")) {
     return { on: read(A), off: read(B) };
   }, [sOn, sOff, starPos]);
   const sp = starPx.on, so = starPx.off;
-  check(`E2 雾盖得住星星 (像素): 雾 (${starPos[2]}m 处, ${starPos[3]} 根) 后面那颗白点, 无雾时是白的 (${so.r}, ${so.g}, ${so.b}); 有雾时蓝色分量 ${so.b} → ${sp.b}、亮度 ${so.l} → ${sp.l} (被鲑红色的雾压掉一截), 红仍高于蓝 (${sp.r} ≥ ${sp.b})`,
+  check(`E2 雾盖得住星星 (像素): 雾 (${starPos[2]}m 处的炸点, ${starPos[3]} 根) 后面那颗白点, 无雾时是白的 (${so.r}, ${so.g}, ${so.b}); 有雾时蓝色分量 ${so.b} → ${sp.b}、亮度 ${so.l} → ${sp.l} (被深红色的雾压掉一截), 红仍高于蓝 (${sp.r} ≥ ${sp.b})`,
     so.l >= 170 && so.b >= 170 && sp.b <= so.b - 15 && sp.r >= sp.b, JSON.stringify({ on: sp, off: so }));
   await p3.evaluate(() => { window.__hide = false; window.__freezeAt = null; window.__star.removeFromParent(); window.__star.geometry.dispose(); window.__star.material.dispose(); });
   await drain(p3);

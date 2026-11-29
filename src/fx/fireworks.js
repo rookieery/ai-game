@@ -1,6 +1,7 @@
 // 烟花系统 v2: 三型发射器 × 全弹道可见 × 6 站布点（+ 过山车顶旁第 7 座垂柳塔）+ 自动秀编排 + F 点射 + 地标礼花
 // v2.3 七彩雨帘 (2026-11-28 第 3 期): 花型「彩叶」换成「七彩雨帘」—— 每发一色, 枝条与同色的烟尾由 fx/fw_curtain.js 画,
-//       爆裂时经专用钩子 onCurtain 把炸点 / 口径 / 颜色 / 每根枝的初速交过去 (没接那个模块时退回一把细枝的兜底画法)
+//       爆裂时经专用钩子 onCurtain 把炸点 / 口径 / 颜色 / 每根枝的初速交过去 (没接那个模块时退回一把同色细枝的兜底画法, 和雨帘同一种散开方式)
+//       2026-11-29 按用户反馈: 枝条的轮廓改成和普通雨帘 (金 / 银) 一致 —— 以炸点为中心朝四周均匀散开的一把圆伞, 约 1.4 倍大; 颜色整体加深一档
 // v2.2 大秀接口 (2026-11-28 第 2 期): 壳体可从任意发射点出膛 (launchShow / launchShowFrom), 亮头槽 16 → 64 (首版 32;
 //       「大秀密度」拉到 200% 时一波 32–40 发, 加上一波还没到点的会超过 32), 出膛与爆裂事件带 show 标记;
 //       脚本、三层纵深、与普通烟花的互斥状态机都在 fx/fw_show.js
@@ -122,12 +123,13 @@ const RECIPES = {
     strobe: { freq: [5, 9], duty: 0.42, life: [5, 7], g: 0.9, boost: 5.5, px: 8, col: "#FFFFFF" },         // 线熄灭后亮头转闪星
     sound: "A", flash: 60,
   },
-  // 七彩雨帘 (v2.3, 取代彩叶): 每发一色 (红橙黄绿青蓝紫, 颜色下标 = 壳体的 ci, 爆裂闪光同色)。枝条与烟尾交给 fx/fw_curtain.js 画;
-  //   下面的锥形 / 初速 / 尾迹是没有接那个模块时的兜底画法 (一把同色的细枝), 接了就不用
+  // 七彩雨帘 (v2.3, 取代彩叶; 2026-11-29 按用户反馈改成和普通雨帘同一副轮廓): 每发一色 (红橙黄绿青蓝紫, 颜色下标 = 壳体的 ci,
+  //   爆裂闪光与升空亮头同色)。枝条与烟尾交给 fx/fw_curtain.js 画 —— 那边照 RECIPES.rain 的运动参数 (横向低速、竖直只微微向上) × 1.4
+  //   生成枝条, 轮廓是和雨帘同一把左右对称的圆伞。下面是没有接那个模块时的兜底画法: 和雨帘同一种散开方式 (带 up, 走 rain 那条分支),
+  //   一把同色细枝、不带珠串; 接了就不用
   curtain: {
     name: "七彩雨帘", curtain: true, cols: CURTAIN_COLORS.map((c) => c.line),
-    cone: 80, n: 30, sp: [16, 24], px: 10, boost: 5.0, life: [2.6, 3.2], g: 9, drag: 0.6,
-    trail: { sp: 2.6, life: 1.0, px: 12, eb: 1.1 },
+    n: 140, sp: [4.2, 12.6], up: [1.4, 4.2], px: 6, boost: 4.5, life: [2.7, 3.9], g: 19.6, drag: 0.5,
     sound: "A", flash: 50,
   },
   strobe: {
@@ -598,16 +600,16 @@ export function createFireworks(scene, { camera, audio, renderer }) {
         spawn(sh.p, _dir.multiplyScalar(rr(R.sp) * k), _c, rr(R.life), px(R.px[0] + Math.random() * (R.px[1] - R.px[0])),
           { mode: 2, drag: R.drag, g: R.g * k, boost: R.boost * (0.8 + Math.random() * 0.4), strobe: S, delay: 0.2 });
       }
-    } else if (sh.recipe === "rain") {
-      // 雨帘: 横向低速散开, 重力把星体加速到终速 28 m/s, 边落边留珠串
+    } else if (R.up) {
+      // 雨帘 (以及没接 fx/fw_curtain.js 时的七彩雨帘兜底): 横向低速散开, 重力把星体加速到终速 28 m/s; 雨帘边落边留珠串
       for (let i = 0; i < n; i++) {
         const ph = Math.random() * Math.PI * 2, sp = rr(R.sp) * k;
         _v.set(Math.cos(ph) * sp, rr(R.up) * k, Math.sin(ph) * sp);
         spawn(sh.p, _v, col, rr(R.life), head,
-          { mode: 1, drag: R.drag, g: R.g * k, boost: R.boost * (0.85 + Math.random() * 0.3), trail: T, rate: 14 * k * lod / space(R.trail.sp) });
+          { mode: 1, drag: R.drag, g: R.g * k, boost: R.boost * (0.85 + Math.random() * 0.3), trail: T, rate: T ? (14 * k * lod) / space(R.trail.sp) : 0 });
       }
     } else {
-      // 金椰: 朝上的锥形叶瓣; 银冠: 全球面均匀的线; 七彩雨帘走到这里 = 没接 fx/fw_curtain.js, 按兜底画法出一把同色细枝
+      // 金椰: 朝上的锥形叶瓣; 银冠: 全球面均匀的线
       const cone = R.cone * Math.PI / 180;
       const S = R.strobe && { freq: R.strobe.freq, duty: R.strobe.duty, life: R.strobe.life, g: R.strobe.g * k, boost: R.strobe.boost, kSize: R.strobe.px / R.px, col: hexCol(R.strobe.col) };
       const G = R.glow && { every: R.glow.every, kSize: R.glow.px / R.px, boost: R.glow.eb, life: R.glow.life, col: hexCol(R.glow.col) };
