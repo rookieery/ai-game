@@ -754,6 +754,38 @@ html, body, #app {
   font-variant-numeric: tabular-nums;
 }
 
+/* 主题化下拉框 (枚举设置项, v2.4): 右侧一枚金色小箭头, 选项列表用深底浅字 */
+.set-select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 4px 32px 4px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 162, 39, 0.25);
+  background-color: rgba(255, 255, 255, 0.07);
+  background-image: linear-gradient(45deg, transparent 50%, var(--gold) 50%), linear-gradient(135deg, var(--gold) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--ivory);
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.set-select:hover,
+.set-select:focus {
+  border-color: var(--gold);
+  outline: none;
+  box-shadow: 0 0 10px rgba(201, 162, 39, 0.28);
+}
+
+.set-select option {
+  background: #16161e;
+  color: var(--ivory);
+}
+
 /* 主题化滑杆 */
 .set-slider {
   -webkit-appearance: none;

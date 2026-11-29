@@ -46,13 +46,33 @@ export function createSettingsPanel(settings, { onOpenChange } = {}) {
 
   hudRoot.append(gearBtn, drawer);
 
-  // ---------- 滑杆行 / 开关行 ----------
+  // ---------- 滑杆行 / 开关行 / 下拉框行 ----------
   const rows = []; // 滑杆 { item, input, valEl }
   const switches = []; // 开关 { item, btn, valEl }
+  const selects = []; // 下拉框 { item, sel }
   for (const group of SETTINGS_GROUPS) {
     const section = el("section", "set-group");
     section.append(el("h3", null, group.name));
     for (const item of group.items) {
+      if (item.type === "select") {
+        // 枚举项 (v2.4): 标签左, 原生下拉框右 (选项来自 item.options)
+        const row = el("div", "set-row");
+        const headRow = el("div", "set-head");
+        const sel = el("select", "set-select");
+        sel.setAttribute("aria-label", item.label);
+        for (const o of item.options) {
+          const op = el("option", null, o.label);
+          op.value = o.value;
+          sel.append(op);
+        }
+        sel.value = settings.get(item.key);
+        sel.addEventListener("change", () => settings.set(item.key, sel.value));
+        headRow.append(el("label", "set-label", item.label), sel);
+        row.append(headRow);
+        section.append(row);
+        selects.push({ item, sel });
+        continue;
+      }
       if (item.type === "switch") {
         const row = el("div", "set-row");
         const headRow = el("div", "set-head");
@@ -112,6 +132,7 @@ export function createSettingsPanel(settings, { onOpenChange } = {}) {
       valEl.textContent = item.fmt(settings.get(item.key));
     }
     for (const s of switches) syncSwitch(s);
+    for (const q of selects) q.sel.value = settings.get(q.item.key);
   }
 
   // ---------- 开合状态 ----------

@@ -26,8 +26,9 @@ import * as THREE from "three";
 import { CURTAIN_COLORS, CURTAIN_DEFAULTS, curtainPlan } from "./fw_curtain.js";
 
 const MAX = 20480;       // 星体池容量（7 站终曲 + 地标礼花逐帧实测峰值约 7300; 塔顶大秀 200% 密度时闪星会跨波累积, 峰值约 1.2 万; stats().overflow 应为 0）
-const HEAD_MAX = 64;     // 池首保留槽位: 彗星头专用, 最多 64 发同时在飞（常规粒子从 HEAD_MAX 起环形覆写, 不会侵占头部）
-                         // v2.1 是 16; 大秀 200% 密度时一波 32–40 发, 加上上一波还没到点的会超过 32
+const HEAD_MAX = 160;    // 池首保留槽位: 彗星头专用, 最多 160 发同时在飞（常规粒子从 HEAD_MAX 起环形覆写, 不会侵占头部）
+                         // v2.1 是 16, v2.2 是 64 (大秀 200% 密度时一波 32–40 发); v2.4 是 160: 和风大秀的墙在 200% 密度下
+                         // 每秒约 40 发、飞行 2–3 秒, 在飞约 100 发 (槽位不够时先来的壳体让出亮头, 只剩尾迹)
 const GRAV = 3.2;        // 余烬重力（远小于真实 g, 梦幻缓坠）
 const DRAG_PER_S = 0.6;  // vel *= DRAG_PER_S^dt 的大气阻尼
 const SHELL_G = 7.5;     // 壳体升空重力（v0y 由炸点高度反解: v0y = sqrt(2·SHELL_G·h)）
@@ -157,22 +158,35 @@ const NEW_WEIGHTS = [["palm", 30], ["curtain", 25], ["crown", 20], ["rain", 15],
 //   ribbons = fx/fw_trails.js 里的花型 id: 每根彗星是一条面片带, 由那边的顶点着色器画; 这里只管爆裂闪光与音色, 没接那个模块时兜底成牡丹
 //   其余是点状星, 出在星体池里 (口径 / 尺寸 / 珠距与上面五种新花型同口径); splitEl = [上半球的颜色, 下半球的颜色]
 const SHOW_RECIPES = {
+  // voice = n: 每 n 发只有一发出声 (出膛与爆裂各算各的, 见 voiced) —— 和风大秀的墙每秒二三十发, 每发都响会糊成一片; 不写 = 每发都响
   kiku:   { name: "巨菊", ribbons: "kiku", col: "#FFF4EC", sound: "B", flash: 70 },
-  yanagi: { name: "银柳", ribbons: "yanagi", col: "#FFF4EC", sound: "A", flash: 30 },
-  brush:  { name: "金椰束", ribbons: "brush", col: "#FFE9C4", sound: "B", flash: 30 },
+  yanagi: { name: "银柳", ribbons: "yanagi", col: "#FFF4EC", sound: "A", flash: 30, voice: 5 },
+  brush:  { name: "金椰束", ribbons: "brush", col: "#FFE9C4", sound: "B", flash: 30, voice: 4 },
   kamuro: { name: "金瀑布", ribbons: "kamuro", col: "#FFD9A0", sound: "B", flash: 30 },
-  srain:  { name: "银雨", ribbons: "srain", col: "#F4F8FF", sound: "C", flash: 20 },
+  srain:  { name: "银雨", ribbons: "srain", col: "#F4F8FF", sound: "C", flash: 20, voice: 6 },
   kikuG:  { name: "金菊", ribbons: "kikuG", col: "#FFE0A0", sound: "A", flash: 40 },
-  ring:   { name: "小金菊", ribbons: "ring", col: "#FFE9C4", sound: "C", flash: 30 },
+  ring:   { name: "小金菊", ribbons: "ring", col: "#FFE9C4", sound: "C", flash: 30, voice: 2 },
   // 芯: 巨菊开口前 0.35 秒先开的小菊 (红 / 金) —— 一团密实的彩色点, 角半径约 5°, 约 0.3 秒就撑到九成 (实拍: 红球一出现就是全尺寸)
   pistil: { name: "芯", n: 320, sp: [88, 95], px: 9, cols: ["#FF3B30", "#FFB45A"], boost: 5.0, life: [0.9, 1.2], g: 6, drag: 7.5,
             trail: { sp: 3.0, life: 0.35, px: 6, eb: 2.2, g: 0.5, drag: 6.0 }, sound: "C", flash: 50 },
   // 红星带: 贴地横带里的一小簇红点, 只有很短的尾
   reds:   { name: "红星带", n: 60, sp: [10, 16], px: 11, col: "#FF3B30", boost: 4.6, life: [1.6, 2.2], g: 4, drag: 2.0,
-            trail: { sp: 2.4, life: 0.3, px: 6, eb: 1.2 }, sound: "C", flash: 20 },
+            trail: { sp: 2.4, life: 0.3, px: 6, eb: 1.2 }, sound: "C", flash: 20, voice: 5 },
   // 双色牡丹: 上红下蓝的点状星
   peony2: { name: "双色牡丹", n: 420, sp: [56, 64], px: 9, col: "#FFFFFF", splitEl: ["#FF3045", "#5AD8FF"], boost: 3.2, life: [1.7, 2.1], g: 9, drag: 2.9,   // 整朵都是彩色: 提亮过度红蓝会被冲成白, 比「牡丹」的 5.5 低一档
             trail: { sp: 2.4, life: 0.28, px: 5, eb: 1.5 }, sound: "A", flash: 60 },
+  // 白闪排: 低空一排明灭的白点 (和风大秀的高潮; strobe: true = 一出生就是闪星, 走「闪星」那条分支)
+  wflash: { name: "白闪排", strobe: true, n: 90, sp: [6, 12], px: [13, 17], col: "#FFFFFF", boost: 5.0, freq: [4, 9], duty: 0.45, life: [1.6, 2.6], g: 1.3, drag: 0.4,
+            sound: "C", flash: 50, voice: 2 },
+};
+// 出声节流 (v2.4): 花型带 voice = n 的, 每 n 发只有一发出声; 按花型分开计数 (出膛 / 爆裂各一张表)
+const voiceN = { launch: new WeakMap(), burst: new WeakMap() };
+const voiced = (kind, R) => {
+  const n = R?.voice;
+  if (!n) return true;
+  const m = voiceN[kind], c = ((m.get(R) ?? 0) + 1) % n;
+  m.set(R, c);
+  return c === 1;
 };
 const recipeOf = (id) => RECIPES[id] ?? SHOW_RECIPES[id] ?? null;
 
@@ -501,7 +515,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     shells.push(sh);
     // 升空声: 管口闷响 + 连续哨音。哨音响到炸点为止, 时长 = 实际升空时间（与壳体积分同口径）;
     // endDist = 炸点到听者的距离, 哨音收尾落在「炸点时刻 + 炸点声延迟」
-    if (audio) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist });
+    if (audio && voiced("launch", recipe ? recipeOf(recipe) : null)) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist });
     onLaunch?.({ t: now, x: p.x, y: p.y, z: p.z, kind, recipe, aimed: !!aim, show: !!show, T: asc });
   }
 
@@ -626,7 +640,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       flashFrame(sh.p, 3, px(40));
       return;
     }
-    if (sh.recipe === "strobe") {
+    if (sh.recipe === "strobe" || R.strobe === true) {   // 「闪星」与「白闪排」(strobe: true): 一出生就是闪星
       // 闪星: 直接以闪星模式出生, 白 85% / 红 10% / 绿 5%
       const S = { freq: R.freq, duty: R.duty };
       for (let i = 0; i < n; i++) {
@@ -675,7 +689,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     flash.color.copy(R ? hexCol(R.col ?? R.cols[sh.ci % R.cols.length]) : sh.color);
     flash.intensity = (R ? R.flash : sh.kind === "A" ? 60 : sh.kind === "B" ? 38 : 50) * bright;
     // 爆裂声: 声延迟 / 距离衰减 / 空气吸声 / 声像由播放引擎按炸点位置处理（新花型借用最接近的原有音色）
-    audio?.fireworkBurst(R ? R.sound : sh.kind, acoustics(sh.p));
+    if (audio && voiced("burst", R)) audio.fireworkBurst(R ? R.sound : sh.kind, acoustics(sh.p));
   }
 
   // ---------- 星体模式 1 / 2 的每帧行为 ----------

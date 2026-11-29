@@ -16,6 +16,8 @@ import { createMist } from "./fx/mist.js";
 import { createFireworks } from "./fx/fireworks.js";
 import { createFireworkDirector } from "./fx/fw_director.js";
 import { createFireworkShow } from "./fx/fw_show.js";
+import { createFireworkShowJp } from "./fx/fw_show_jp.js";
+import { SHOW_PROGRAMS, SHOW_PROGRAM_KEY, SHOW_PROGRAM_DEFAULT } from "./fx/fw_programs.js";
 import { createFireworkCurtain } from "./fx/fw_curtain.js";
 import { createFireworkTrails } from "./fx/fw_trails.js";
 import { createWisps } from "./fx/wisps.js";
@@ -54,6 +56,26 @@ let coasterGate = null;
 let tower = null;
 let fwDirector = null;
 let fwShow = null;
+let fwShowJp = null;
+// 塔顶烟花大秀 (v2.2 经典 / v2.4 和风·菊): 站上缠魂塔环廊按 F 触发。曲目表见 fx/fw_programs.js —— 加一种大秀 = 写模块 + 在这里对上构造函数
+const SHOW_FACTORIES = { classic: createFireworkShow, kiku: createFireworkShowJp };
+// 分发 (v2.4): 交互层 / F 键只认这个对象, 它转给设置「大秀曲目」选的那一场。
+// 同一时间只能有一场在放: 有大秀在放映 (清场 / 放映 / 收尾) 时, 提示与触发都只认这一场 —— 放映中改曲目、或另一场来点, 都不生效
+const fwShows = {
+  shows: () => SHOW_PROGRAMS.map((p) => fwShows.byId[p.id]).filter(Boolean),
+  byId: {},
+  active() { return this.shows().find((s) => s.state.phase !== "idle") ?? null; },
+  current() {
+    const act = this.active();
+    if (act) return act;
+    const id = settings.values[SHOW_PROGRAM_KEY] ?? SHOW_PROGRAM_DEFAULT;
+    return this.byId[id] ?? this.byId[SHOW_PROGRAM_DEFAULT] ?? null;   // 曲目被撤掉 / 没建起来 → 回到默认那一场
+  },
+  trigger() { const s = this.current(); return s ? s.trigger() : false; },
+  prompt() { const s = this.current(); return s ? s.prompt() : null; },
+  update(dt) { for (const s of this.shows()) s.update(dt); },
+  applySettings(v) { for (const s of this.shows()) s.applySettings(v); },
+};
 let interact = null;
 let wind = null;
 let entered = false;
@@ -75,7 +97,7 @@ function applyAllSettings() {
   fireworks.applySettings(settings.values);
   fwCurtain.applySettings(settings.values); // 「烟花烟雾」= 七彩雨帘的烟量; 枝头与亮线跟着「烟花亮度」
   fwTrails.applySettings(settings.values);  // 拖尾花型跟着「烟花亮度」
-  fwShow?.applySettings(settings.values); // 塔顶大秀密度 (fwShow 在 boot 里才建好, 建好后自己补应用一次)
+  fwShows.applySettings(settings.values); // 塔顶大秀的密度 (大秀在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
   if (ferris) ferris.applySettings(settings.values);
@@ -218,12 +240,19 @@ async function boot() {
 
   // 交互
   let camMode = "pov"; // M4 过山车乘坐视角: pov | chase
-  // 塔顶烟花大秀 (v2.2): 站上缠魂塔环廊按 F 触发; 交互层每帧问它出不出提示 (要在 createInteract 之前建好)
-  fwShow = createFireworkShow({ fireworks, player, park, camera, hud, getState: () => game.state });
-  fwShow.applySettings(settings.values); // 恢复持久化的「大秀密度」(applyAllSettings 初次执行时 fwShow 还没建)
+  // 塔顶烟花大秀 (v2.2 经典 / v2.4 和风·菊): 站上缠魂塔环廊按 F 触发 (放哪一场看设置「大秀曲目」); 交互层每帧问它出不出提示
+  // (要在 createInteract 之前建好)。曲目表里的每一场都建好 (都很轻), 按下 F 那一刻才挑一场
+  for (const p of SHOW_PROGRAMS) {
+    const create = SHOW_FACTORIES[p.id];
+    if (!create) continue;
+    fwShows.byId[p.id] = create({ fireworks, fwTrails, player, park, camera, hud, getState: () => game.state });
+  }
+  fwShow = fwShows.byId.classic ?? null;
+  fwShowJp = fwShows.byId.kiku ?? null;
+  fwShows.applySettings(settings.values); // 恢复持久化的「大秀密度」(applyAllSettings 初次执行时大秀还没建)
   interact = createInteract({
     input, hud, audio,
-    player, park, fireworks, fwShow,
+    player, park, fireworks, fwShow: fwShows,   // v2.4: 交互层问的是分发器 (提示转给选中的那一场)
     coaster, coasterGate, tower, carousel, ferris,
     getState: () => game.state,
     onOpenGate() {
@@ -315,12 +344,12 @@ async function boot() {
     });
   });
 
-  // 烟花发射器：靠近时按 F 单发点射（interact.update 提供就近判定与提示）; 缠魂塔环廊上按 F 点燃大秀
+  // 烟花发射器：靠近时按 F 单发点射（interact.update 提供就近判定与提示）; 缠魂塔环廊上按 F 点燃大秀 (设置「大秀曲目」选的那一场)
   input.onPress("KeyF", () => {
     if (game.state !== "walk") return;
     const lid = interact.nearLauncher();
     if (lid >= 0) fireworks.fire(lid);
-    else if (interact.showArmed()) fwShow.trigger();
+    else if (interact.showArmed()) fwShows.trigger();
   });
 
   // M4: V 键切换过山车乘坐视角 (POV ↔ 第三人称追逐; 切换重置阻尼起点与视线偏移防甩镜)
@@ -397,8 +426,8 @@ async function boot() {
   // 排在玩家更新之后 (读的是本帧的脚高/乘坐状态); 礼花入列后在下一帧 fireworks.update 出膛
   fwDirector = createFireworkDirector({ fireworks, player, ferris, coaster, park, getState: () => game.state });
   updates.push(fwDirector);
-  // 塔顶大秀: 排在最后。它每帧读壳体 / 星体 / 余烬数判断清场与收尾, 读的是本帧 fireworks.update 之后的值
-  updates.push(fwShow);
+  // 塔顶大秀 (分发器带着所有曲目): 排在最后。它每帧读壳体 / 星体 / 余烬数 (和风大秀还读条带池) 判断清场与收尾, 读的是本帧 fireworks.update 之后的值
+  updates.push(fwShows);
 
   game.state = "loading";
 }
@@ -438,6 +467,8 @@ window.__game = {
   get fireworks() { return fireworks; },
   get fwDirector() { return fwDirector; },
   get fwShow() { return fwShow; },
+  get fwShowJp() { return fwShowJp; },   // v2.4 和风大秀「菊」
+  get fwShows() { return fwShows; },     // v2.4 大秀分发器 (按设置「大秀曲目」转给选中的那一场)
   get fwCurtain() { return fwCurtain; },
   get fwTrails() { return fwTrails; },
   get camera() { return camera; },

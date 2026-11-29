@@ -3,6 +3,8 @@
 //   · 灯光/强度类配置存「百分比整数」(100 = 当前基准值)，各系统用自己的基准换算
 //   · 周期类存秒，数量类存颗，速度类存米/秒
 //   · 几何类参数（舱数量/南瓜灯数量）烘焙在 glb 中，运行时不可调，故不注册
+//   · 枚举类用 type: "select" + options: [{ value, label }]（v2.4, 2026-11-29: 目前只有「大秀曲目」; 选项来自 fx/fw_programs.js 的曲目表）
+import { SHOW_PROGRAMS, SHOW_PROGRAM_KEY, SHOW_PROGRAM_DEFAULT, showProgramLabel } from "../fx/fw_programs.js";
 
 export const SETTINGS_GROUPS = [
   {
@@ -58,6 +60,10 @@ export const SETTINGS_GROUPS = [
     items: [
       // v2.1 (2026-11-28): 普通烟花总开关 —— 自动烟花 / F 点射 / 到顶礼花一起停, 在飞的弹照常烧完; 大秀放映期间自动压住, 两边不同时放
       { key: "fireworkRegular", label: "普通烟花", type: "switch", def: true, fmt: (v) => (v ? "开" : "关") },
+      // v2.4 (2026-11-29): 站上缠魂塔环廊按 F 放哪一场大秀。选项来自曲目表 (fx/fw_programs.js, 加新的大秀在那里登记一行);
+      // 按下 F 的那一刻才读取 —— 放映中改了只影响下一场
+      { key: SHOW_PROGRAM_KEY, label: "大秀曲目", type: "select", def: SHOW_PROGRAM_DEFAULT,
+        options: SHOW_PROGRAMS.map((p) => ({ value: p.id, label: p.label })), fmt: showProgramLabel },
       // v2.2 (2026-11-28): 塔顶大秀每波的发数。环廊上按 F 触发时才读取 —— 调完下一场生效, 正在放的那场不变
       { key: "fireworkShowDensity", label: "大秀密度", min: 50, max: 200, step: 10, def: 150, fmt: pct },
       { key: "fireworkPeriod", label: "自动烟花间隔", min: 10, max: 120, step: 5, def: 30, fmt: (v) => `${v} 秒/轮` },
@@ -121,6 +127,8 @@ export function createSettings() {
           const v = saved[it.key];
           if (it.type === "switch") {
             if (typeof v === "boolean") values[it.key] = v;
+          } else if (it.type === "select") {
+            if (typeof v === "string" && it.options.some((o) => o.value === v)) values[it.key] = v;   // 选项表里没有的 (曲目被撤掉) 按默认
           } else if (typeof v === "number" && Number.isFinite(v)) {
             values[it.key] = clamp(v, it.min, it.max);
           }

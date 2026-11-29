@@ -14,15 +14,14 @@
 // 互斥 (与普通烟花两边严格不同框, 普通烟花那边由 fireworks.setLock 压住):
 //   idle → clearing (已点火, 等在飞的普通烟花 —— 壳体 / 星体 / 余烬 —— 全部烧完)
 //        → running (按脚本出弹) → cooling (不再出弹, 等最后一颗星体熄灭) → idle (解锁, 普通烟花恢复)
-import * as THREE from "three";
-import { EYE } from "../player/controller.js";
+// v2.4 (2026-11-29, 第二种大秀接入): 站位 / 朝向 / 园外发射点 / 互斥状态机 / 提示 抽到了 fx/fw_show_core.js (几种大秀共用,
+//       以后新加的大秀也用它); 这个文件只剩经典大秀的编排, 行为一行没变。曲目表 (环廊上按 F 放哪一场) 见 fx/fw_programs.js
+import { createShowRunner, rad, deg, wrap180, rand, clamp, shuffle } from "./fw_show_core.js";
 
-const TOWER_R = 6.4;      // 算「在塔顶」的范围 (与 fx/fw_director.js 一致: 环廊外缘 5.6m + 余量)
 const FAN_MARGIN = 8;     // 扇面半角 = 横向半视场 − 这个余量 (度): 每发伞在画面上约 ±11° 宽, 留出余量后最外面那发也不出画面
 const FAN_MIN = 20;       // 扇面半角的下限 / 上限 (度): 窗口很窄时不必收到看不见, 很宽时也不必铺回一整圈
 const FAN_MAX = 42;
 const NEAR_SLACK = 3;     // 发射架离塔轴的方位与扇心相差不超过「扇面半角 + 这个角度」, 就算在扇面里
-const R_OUT = 165;        // 虚拟发射点离园心至少这么远 (园区半径约 150m): 落在园内的沿径向推到园外
 const NEAR_OWN = 0.5;     // 近层里用发射架自己型号 (牡丹 / 垂柳 / 椰芯) 的比例
 const NEAR_MAX = 2;       // 每一波最多用几发园内发射架的弹 (扇面里往往只有一两座发射架, 都从同一个管口打)
 const NEAR_T = 3.3;       // 发射架的弹从出膛到炸开大约这么多秒 (它没有定向的飞行时长; 只用来估炸点时刻)
@@ -90,34 +89,15 @@ function composition(w, d) {
   return out;
 }
 
-function shuffle(a) {
-  for (let k = a.length - 1; k > 0; k--) {
-    const j = (Math.random() * (k + 1)) | 0;
-    [a[k], a[j]] = [a[j], a[k]];
-  }
-  return a;
-}
-const rand = (r) => r[0] + Math.random() * (r[1] - r[0]);
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
 export function createFireworkShow({ fireworks, player, park, camera, getState, hud }) {
-  const noop = { update() {}, prompt: () => null, trigger: () => false, applySettings() {}, state: { phase: "idle" } };
-  if (!fireworks || !player || !camera) return noop;
-  const place = park?.tower?.place;
-  if (!place || !Number.isFinite(place.x) || !Number.isFinite(place.z)) return noop;
-
-  // 塔轴取自碰撞表 (colliders_tower.json); 环廊地面高的兜底值与 rides/tower.js 一致
-  const TX = place.x, TZ = place.z;
-  const lift = park?.lift;
-  const floor = () => (Number.isFinite(lift?.zTop) ? lift.zTop : 39.92) + (Number.isFinite(lift?.floorThk) ? lift.floorThk : 0.08);
-
-  const st = { phase: "idle", t: 0, launched: 0, center: 0, plan: [], run: null, density: 1.5, layout: null };
   let density = 1.5;   // 设置「大秀密度」: 100% = WAVES 表里的发数 (用户 2026-11-28 看过这一档, 反馈偏稀 → 默认 150%)
-  let next = 0;
-  const _v = new THREE.Vector3();
-  const rad = (deg) => (deg * Math.PI) / 180;
-  const deg = (r) => (r * 180) / Math.PI;
-  const wrap180 = (d) => (((d % 360) + 540) % 360) - 180;
+  // 站位 / 朝向 / 园外发射点 / 互斥状态机 / 提示都在 fw_show_core.js; 这里只接编排 (buildPlan) 与密度
+  const core = createShowRunner({ fireworks, player, park, camera, getState, hud, name: "烟花大秀", buildPlan, waves: () => WAVES.length });
+  const noop = { update() {}, prompt: () => null, trigger: () => false, applySettings() {}, state: { phase: "idle" } };
+  if (!core.state.tower) return noop;   // 没建起来 (缺烟花 / 玩家 / 相机 / 塔轴)
+  const st = core.state;
+  st.density = density;
+  let nearUsed = 0;   // 园内发射架的轮换指针 (跨场延续)
 
   // 设置里的百分比 → 倍率 (50–200%); 只在触发时用来排脚本, 所以调完是下一场生效
   function applySettings(s) {
@@ -125,42 +105,13 @@ export function createFireworkShow({ fireworks, player, park, camera, getState, 
     st.density = density;
   }
 
-  // 站在环廊上 (行走态, 脚高够到环廊地面, 离塔轴不超过 TOWER_R)
-  function onTop() {
-    if (getState() !== "walk") return false;
-    const p = player.pos;
-    return p.y >= floor() - 0.2 && Math.hypot(p.x - TX, p.z - TZ) <= TOWER_R;
-  }
-
-  // 触发瞬间的视线: 扇心方位 (app 方位: atan2(z, x), 东 0 / 南 90 / 西 180 / 北 270) 与抬头角度 (度)
-  function facing() {
-    camera.getWorldDirection(_v);
-    let ax = _v.x, az = _v.z;
-    const rx = player.pos.x - TX, rz = player.pos.z - TZ, rl = Math.hypot(rx, rz) || 1;
-    // 朝着塔里 (灯室) 看: 扇面会落到塔身背后, 改用所在位置的径向朝外方向
-    if (ax * rx + az * rz < 0.15 * Math.hypot(ax, az) * rl) { ax = rx / rl; az = rz / rl; }
-    return { center: Math.atan2(az, ax), pitch: deg(Math.asin(clamp(_v.y, -1, 1))) };
-  }
-
-  // 园外的发射点与炸点: 炸点在离塔轴 D 米、高 H 米处; 发射点在同方位的地面上, 落在园内的话沿径向推到园外
-  function offsite(a, D, H, T) {
-    const bx = TX + Math.cos(a) * D, bz = TZ + Math.sin(a) * D;
-    let sx = TX + Math.cos(a) * (D + (Math.random() - 0.5) * 24), sz = TZ + Math.sin(a) * (D + (Math.random() - 0.5) * 24);
-    const r = Math.hypot(sx, sz) || 1;
-    if (r < R_OUT) { sx *= R_OUT / r; sz *= R_OUT / r; }
-    return {
-      site: { x: sx, z: sz, mz: 0, kind: "A", dx: -sx / r, dz: -sz / r },
-      aim: { x: bx, y: H, z: bz, T },
-    };
-  }
-
   // 排脚本。每一发的炸点时刻先定下来, 开火时刻 = 炸点时刻 − 飞行时长 (园内发射架的弹没有定向的飞行时长, 按出膛时刻放):
   //   开头的小波: 花型照 WAVES 表, 按花型归层;
   //   齐放波: 园外的弹按 TIER_SHARE 分给三层、按 TIER_W 抽花型; 每层在 9 个方位格里均匀铺开 (上层与下层错开半格, 每一波再转小半格),
   //            炸点在这一波的拉开时段里错开, 同一层里每发各占一个时刻; 下层先炸、中层晚 TIER_STACK[1]、上层晚 TIER_STACK[2]
-  function buildPlan(view) {
+  function buildPlan(view, st) {
     const plan = [];
-    const eye = floor() + EYE;
+    const eye = core.eye();
     // ① 扇面: 半角 = 横向半视场 − 余量
     const hfovHalf = deg(Math.atan(Math.tan(rad(camera.fov) / 2) * camera.aspect));
     const half = clamp(hfovHalf - FAN_MARGIN, FAN_MIN, FAN_MAX);
@@ -170,7 +121,7 @@ export function createFireworkShow({ fireworks, player, park, camera, getState, 
     const tierEl = TIER_EL.map((e) => e + shift);
     st.layout = { half, hfovHalf, shift, pitch: view.pitch, tiers: tierEl.slice(), eye, slots: N_SLOTS };
     // 园内发射架: 只用扇面里的, 按离扇心的远近排
-    const off = (a) => wrap180(deg(Math.atan2(a.z - TZ, a.x - TX) - view.center));
+    const off = (a) => wrap180(deg(Math.atan2(a.z - st.tower.z, a.x - st.tower.x) - view.center));
     const nearOrder = fireworks.getLaunchers()
       .map((l, lid) => ({ lid, o: off(l) }))
       .filter((q) => Math.abs(q.o) <= half + NEAR_SLACK)
@@ -183,7 +134,7 @@ export function createFireworkShow({ fireworks, player, park, camera, getState, 
       const D = rand(Lr.d), T = rand(Lr.t);
       const el = tierEl[tier] + (Math.random() - 0.5) * 2 * TIER_MIX;
       const az = slotAz(slot) + sub * slotW;
-      const { site, aim } = offsite(view.center + rad(az), D, eye + D * Math.tan(rad(el)), T);
+      const { site, aim } = core.offsite(view.center + rad(az), D, eye + D * Math.tan(rad(el)), T);
       plan.push({ t: +(burst - T).toFixed(3), tb: +burst.toFixed(3), layer: far ? "far" : "mid", tier, recipe, site, aim, a: view.center + rad(az), az, el, slot, wave: waveIdx });
     };
     // 每一层在每一波里从哪个格子起数 (错开半格到一格, 每一波再转小半格): 上层与下层错开, 同一格里有上有下
@@ -229,58 +180,12 @@ export function createFireworkShow({ fireworks, player, park, camera, getState, 
     return plan.sort((a, b) => a.t - b.t);
   }
 
-  // 普通烟花是否已经烧干净: 队列里没有待出膛的弹 (点火前一刻排入的 F 点射 / 礼花 0.02s 后才出膛), 没有在飞的壳体,
-  // 没有存活的星体, 余烬也烧完了; spent = 没有在飞的壳体和存活的星体 (收尾时余烬可以还在渐暗)
-  const dry = () => { const s = fireworks.stats(); return s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers === 0; };
-  const spent = () => { const s = fireworks.stats(); return s.shells === 0 && s.alive === 0; };
-
-  // 点火: 只能在环廊上、且上一场已经完全结束
-  function trigger() {
-    if (st.phase !== "idle" || !onTop()) return false;
-    const view = facing();
-    st.center = view.center;
-    st.plan = buildPlan(view);
-    next = 0; st.t = 0; st.launched = 0;
-    st.run = { trig: performance.now(), first: 0, last: 0, end: 0, waves: WAVES.length, shells: st.plan.length };
-    fireworks.setLock(true);          // 从这一刻起普通烟花全停 (自动秀 / F 点射 / 到顶礼花)
-    st.phase = "clearing";
-    hud?.toast("烟花大秀 · 准备中");
-    return true;
-  }
-
-  function fire(c) {
-    const ok = c.layer === "near" ? fireworks.launchShowFrom(c.lid, c.recipe) : fireworks.launchShow(c.site, c.aim, c.recipe);
-    if (!ok) return;
-    st.launched++;
-    if (st.run) { if (!st.run.first) st.run.first = performance.now(); st.run.last = performance.now(); }
-  }
-
-  function update(dt) {
-    if (st.phase === "clearing") {
-      if (!dry()) return;
-      st.phase = "running";
-      st.t = 0;
-      hud?.toast("烟花大秀 · 点火");
-    }
-    if (st.phase === "running") {
-      st.t += dt;
-      while (next < st.plan.length && st.t >= st.plan[next].t) fire(st.plan[next++]);
-      if (next >= st.plan.length) st.phase = "cooling";
-    } else if (st.phase === "cooling" && spent()) {
-      st.phase = "idle";
-      fireworks.setLock(false);       // 解锁: 普通烟花恢复, 自动秀重新计时
-      if (st.run) st.run.end = performance.now();
-    }
-  }
-
-  // 环廊上的交互提示 (interact 每帧来问): null = 不出; 放映中不出提示, 让画面干净
-  function prompt() {
-    if (st.phase === "running" || !onTop()) return null;
-    if (st.phase === "idle") return { label: `点燃烟花大秀 · 密度 ${Math.round(density * 100)}%`, key: "F" };   // 报出下一场会用的密度
-    return { label: st.phase === "clearing" ? "烟花大秀 · 准备中" : "烟花大秀 · 放映中", key: "" };
-  }
-
-  // 塔轴 / 环廊眼位 (取证用)
-  st.tower = { x: TX, z: TZ, eye: floor() + EYE };
-  return { update, trigger, prompt, applySettings, state: st };
+  // 环廊上的交互提示经外壳出 (interact 每帧来问): 空闲时报出下一场会用的密度
+  return {
+    update: core.update,
+    trigger: core.trigger,
+    prompt: () => core.prompt(`点燃烟花大秀 · 密度 ${Math.round(density * 100)}%`),
+    applySettings,
+    state: st,
+  };
 }

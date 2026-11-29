@@ -1,5 +1,5 @@
 // 拖尾花型验证 (烟花 v2.4, 2026-11-29 第二种大秀「和风·菊」第 1 期): 接线与花型表 / 轨迹 / 亮区跟着燃料走 / 池与帧率 / 截图 / 亮度设置
-//   A 接线与花型表  fw_trails 接在烟花的 onRibbons 上; 原有配方表仍是五种 (七彩雨帘的验收按这个数断言); 大秀 B 的花型在 showRecipes 里;
+//   A 接线与花型表  fw_trails 接在烟花的 onRibbons 上; 原有配方表仍是五种 (七彩雨帘的验收按这个数断言); 和风大秀的十一种花型在 showRecipes 里;
 //                  七种线型花型各出多少根、不占星体池的带尾迹星体与余烬池; 芯 / 红星带 / 双色牡丹出在星体池里 (双色牡丹上红下蓝);
 //                  没接模块时线型花型兜底成牡丹 (不空爆); 模块只有一个网格 (没有亮头面片 —— 用户: 尾梢的亮点端点和实际不符)
 //   B 轨迹         把时钟定格到指定年龄, 在按「初速 + 重力 + 线性阻尼」解析解算出来的星体位置上做像素采样 (「有 − 无」逐像素求差):
@@ -183,9 +183,9 @@ const a0 = await page.evaluate(() => {
 check("A1 接线: main.js 建了 fw_trails 并接在烟花的 onRibbons 上 (就是模块自己的 spawn); 层序 -0.2 (烟尾 -0.5 之下、火星 0 之上), 纯加色; 条带池 ≥ 32768",
   a0.hasTr && a0.hooked && a0.order === -0.2 && a0.blend[0] === 5 && a0.blend[1] === 201 && a0.blend[2] === 201 && a0.cap >= 32768,
   `层序 ${a0.order}, 池 ${a0.cap}, 导出 ${a0.exports.join(",")}`);
-check("A2 花型表分开: 原有配方表仍是五种 (金椰 / 银冠 / 七彩雨帘 / 闪星 / 雨帘 —— 常规秀的轮换没动), 大秀 B 的十种在 showRecipes 里",
+check("A2 花型表分开: 原有配方表仍是五种 (金椰 / 银冠 / 七彩雨帘 / 闪星 / 雨帘 —— 常规秀的轮换没动), 和风大秀的十一种在 showRecipes 里 (第 2 期加了白闪排)",
   a0.recipes.length === 5 && ["palm", "crown", "curtain", "strobe", "rain"].every((k) => a0.recipes.includes(k)) &&
-    ["kiku", "yanagi", "brush", "kamuro", "srain", "kikuG", "ring", "pistil", "reds", "peony2"].every((k) => a0.show.includes(k)) && a0.show.length === 10,
+    ["kiku", "yanagi", "brush", "kamuro", "srain", "kikuG", "ring", "pistil", "reds", "peony2", "wflash"].every((k) => a0.show.includes(k)) && a0.show.length === 11,
   `recipes ${a0.recipes.join(" ")} | showRecipes ${a0.show.join(" ")}`);
 check("A3 模块只有一个网格 (面片带), 没有亮头面片 (用户 2026-11-29: 每根尾梢的亮点端点和实际不符, 全部去掉)", a0.exports.includes("mesh") && !a0.exports.includes("tips"),
   `导出 ${a0.exports.join(",")}`);
@@ -335,12 +335,17 @@ if (ONLY.has("C")) {
     [1.5, 4, 5.5].every((a) => km[a].head.length >= 3 && km[a].mid.length >= 3) && med(km[1.5].head) >= 35 && med(km[1.5].mid) >= 15 &&
       med(km[4].mid) <= 0.5 * med(km[4].head) && med(km[5.5].mid) < 10 && med(km[5.5].head) >= 30,
     `1.5s 头身后 ${km[1.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[1.5].mid.map((d) => d.toFixed(0)).join(" ")} | 4s 头身后 ${km[4].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[4].mid.map((d) => d.toFixed(0)).join(" ")} | 5.5s 头身后 ${km[5.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[5.5].mid.map((d) => d.toFixed(0)).join(" ")}`);
-  // 地面喷泉: 每颗火星只亮头身后约半秒的一段, 喷口那一段不画 —— 喷口上是暗的, 头身后的那一截亮
+  // 地面喷泉: 每颗火星只亮头身后约半秒的一段, 喷口那一段不画 —— 喷口上是暗的, 头身后的那一截亮。
+  // 喷口摆在正前方 60 米、与眼睛齐高 (悬在空中), 口径仍按 200 米给 (画面上比实放大约 3.3 倍): 任何一颗火星的条带下端离喷口都至少 12 像素,
+  // 5×5 采样窗里只可能出现「不该画的东西」。原来摆在 200 米外的地面上 (视线是俯角 11.75°): 朝镜头飞的低仰角火星相对视线爬得慢, 条带下端离喷口
+  // 只有 2–3 像素, 会合法地把采样窗压亮 —— 实测 60 次抽样里 9 次点亮 (2026-11-29 第 2 期回归时抽到一次, 喷口 159); 换成这个摆法 100 次里 0 次。
+  // 出生时刻在 1.15 秒里等距铺开 (必有一颗年龄恰好为 0): 「刚出生的火星被画出来」这种 bug 才必然从喷口画起 (出生时刻随机时 12 次里只抓到 8 次)。
+  // 变异测试 (shots/fw_show2/tools/dbg_fan_c5.mjs): 不剔除刚出生的火星 → 12/12 抓到; 条带从起点画起 → 12/12 抓到; 正确代码 → 100 次里 0 次误报
   await reset(page);
-  const fanSpawn = (g, at, t0) => { const q = at(200, -11.75, 0); for (let i = 0; i < 170; i++) g.fwTrails.spawn({ id: "fan", x: q.x, y: q.y, z: q.z, k: 200 / 140, t: t0 - Math.random() * 1.15 }); };
+  const fanSpawn = (g, at, t0) => { const q = at(60, 0, 0); for (let i = 0; i < 170; i++) g.fwTrails.spawn({ id: "fan", x: q.x, y: q.y, z: q.z, k: 200 / 140, t: t0 - (i / 170) * 1.15 }); };
   const fs = await spawnAt(page, fanSpawn);
   await freeze(page, 0);
-  const nozzle = await page.evaluate(() => window.__proj([window.__at(200, -11.75, 0).x, window.__at(200, -11.75, 0).y, window.__at(200, -11.75, 0).z]));
+  const nozzle = await page.evaluate(() => window.__proj([window.__at(60, 0, 0).x, window.__at(60, 0, 0).y, window.__at(60, 0, 0).z]));
   const fpts = (await samples(page, (await page.evaluate(() => window.__game.fwTrails.strands(window.__t0).filter((q) => q.age >= 0.95 && q.age <= 1.25).map((q) => q.i))), 0,
     (q, s1, posAt, proj) => [{ nm: "stroke", p: proj(posAt(Math.max(s1 - 0.25, 0.12), q)) }])).concat([{ i: -1, nm: "nozzle", p: nozzle }]);
   const fpair = await pair(page);
