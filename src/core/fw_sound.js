@@ -680,18 +680,19 @@ export function createFwVoice(ctx) {
     }
     return c;
   }
-  const eventGain = (d, kind) => Math.min(S.gainMax, S.refDist / d) * (S.KIND_GAIN[kind] ?? 1) * S.level
+  // gain = 调用方给的整发倍率 (缺省 1): 门口花火阵的弹离听者只有十几米, 出膛声顶到近距上限, 炸点也只在 60–130m —— 那场大秀按 0.5 收一档 (2026-11-30)
+  const eventGain = (d, kind, gain = 1) => Math.min(S.gainMax, S.refDist / d) * (S.KIND_GAIN[kind] ?? 1) * S.level * gain
     * (0.85 + Math.random() * 0.3);
 
   // 播一个音色库事件（爆裂 / 火星分裂 / 管口闷响）: { dist, pan, at 画面事件时刻 }
   // 返回声音到达时刻（= at + dist/音速）; 音色库为空时返回 0
-  function oneShot(kind, { dist = S.refDist, pan = 0, at = ctx.currentTime } = {}) {
+  function oneShot(kind, { dist = S.refDist, pan = 0, at = ctx.currentTime, gain = 1 } = {}) {
     const d = Math.max(1, dist || S.refDist);
     const when = Math.max(ctx.currentTime, at) + (delay ? d / S.speed : 0);
     const buf = bank.pick(kind);
     if (!buf) return 0;
     const rate = 0.92 + Math.random() * 0.16;    // ±8% 变速: 同一变体也发发不同
-    const ch = makeChain(d, pan, eventGain(d, kind));
+    const ch = makeChain(d, pan, eventGain(d, kind, gain));
     ch.output.connect(bus);
     const src = ctx.createBufferSource();
     src.buffer = buf;
@@ -733,7 +734,7 @@ export function createFwVoice(ctx) {
 
   // 升空: 管口闷响 + 连续哨音。ascent = 升空秒数; endDist = 炸点到听者的距离（默认同 dist）
   // 哨音从发射声到达起, 按减速上升的轨迹上滑, 一直响到「炸点时刻 + 炸点声延迟」
-  function launch({ dist = S.refDist, pan = 0, at = ctx.currentTime, ascent = 3.5, endDist } = {}) {
+  function launch({ dist = S.refDist, pan = 0, at = ctx.currentTime, ascent = 3.5, endDist, gain = 1 } = {}) {
     const A = FW_ASCENT;
     const st = FW_ASCENT_STYLES[ascentStyle] || FW_ASCENT_STYLES[FW_ASCENT_DEFAULT];
     const d = Math.max(1, dist || S.refDist);
@@ -741,10 +742,10 @@ export function createFwVoice(ctx) {
     const start = t0 + (delay ? d / S.speed : 0);
     const end = Math.max(start + 0.3, t0 + Math.max(0.3, ascent || 3.5) + (delay ? Math.max(1, endDist || d) / S.speed : 0));
     const T = end - start;
-    oneShot("launch", { dist: d, pan, at });     // 管口闷响走普通事件链
+    oneShot("launch", { dist: d, pan, at, gain });     // 管口闷响走普通事件链
     if (!(st.tone > 0 || st.breath > 0 || st.hiss > 0)) return start;
 
-    const ch = makeChain(d, pan, eventGain(d, "launch"));
+    const ch = makeChain(d, pan, eventGain(d, "launch", gain));
     ch.output.connect(ascentMix);
     const f0 = A.f0 * (0.88 + Math.random() * 0.24);
     const f1 = A.f1 * (0.9 + Math.random() * 0.2);

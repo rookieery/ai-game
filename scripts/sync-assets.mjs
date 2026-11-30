@@ -18,6 +18,8 @@ const MAP = [
   ["model/lookout_tower/colliders_tower.json", "public/assets/models/colliders_tower.json"],
   ["model/firework_launcher/salute_launcher.glb", "public/assets/models/salute_launcher.glb"],
   ["model/firework_launcher/colliders_salute_launcher.json", "public/assets/models/colliders_salute_launcher.json"],
+  ["model/gate_launchers/gate_launchers.glb", "public/assets/models/gate_launchers.glb"],
+  ["model/gate_launchers/colliders_gate_launchers.json", "public/assets/models/colliders_gate_launchers.json"],
 ];
 
 for (const [src, dst] of MAP) {

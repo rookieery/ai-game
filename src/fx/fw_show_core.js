@@ -32,7 +32,9 @@ export function shuffle(a) {
 //   tick(dt, t)  放映中每帧的回调 (地面发射器这类逐帧的东西)
 //   holding()    脚本表放完之后还有没有东西在喷 (true = 先不进收尾)
 //   spentExtra() 收尾的附加条件 (缺省只看烟花的壳体与星体)
-export function createShowRunner({ fireworks, player, park, camera, getState, hud, name, buildPlan, waves, fire: fireCue, tick, holding, spentExtra }) {
+//   stations     额外的点火站点 [{ id, at() → 此刻是否站在这个站点上 }] (v2.5): 每一场大秀缺省都能在缠魂塔环廊上点火;
+//                固定场地的场次 (如门口花火阵) 再给一个「大门口的点火台」。trigger(station) / prompt(label, station) 带站点 id 时只认那一个站点
+export function createShowRunner({ fireworks, player, park, camera, getState, hud, name, buildPlan, waves, fire: fireCue, tick, holding, spentExtra, stations }) {
   const noop = { update() {}, trigger: () => false, prompt: () => null, state: { phase: "idle" } };
   if (!fireworks || !player || !camera || !buildPlan) return noop;
   const place = park?.tower?.place;
@@ -82,10 +84,13 @@ export function createShowRunner({ fireworks, player, park, camera, getState, hu
   const dry = () => { const s = fireworks.stats(); return s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers === 0; };
   const spent = () => { const s = fireworks.stats(); return s.shells === 0 && s.alive === 0; };
 
-  // 点火: 只能在环廊上、且这一场已经完全结束。别的大秀正在放映时也拒绝 (外层的分发本来只会点到正在放的那一场,
+  // 站点 (v2.5): 这一场大秀在哪里能点火 —— 缠魂塔环廊 (缺省都有) + program 另给的站点。at() 不带站点 id = 任意一个站点
+  const sites = [{ id: "tower", at: onTop }, ...(stations ?? [])];
+  const at = (id) => (id ? (sites.find((s) => s.id === id)?.at() ?? false) : sites.some((s) => s.at()));
+  // 点火: 只能在这一场的某个站点上、且这一场已经完全结束。别的大秀正在放映时也拒绝 (外层的分发本来只会点到正在放的那一场,
   // 这里再挡一道: 直接调某一场的 trigger 也不会让两场同时放 —— 锁是烟花系统的一把全局锁)
-  function trigger() {
-    if (st.phase !== "idle" || !onTop() || fireworks.blockReason?.() === "show") return false;
+  function trigger(station) {
+    if (st.phase !== "idle" || !at(station) || fireworks.blockReason?.() === "show") return false;
     const view = facing();
     st.center = view.center;
     st.plan = buildPlan(view, st);
@@ -124,14 +129,15 @@ export function createShowRunner({ fireworks, player, park, camera, getState, hu
     }
   }
 
-  // 环廊上的交互提示 (interact 每帧来问): null = 不出; 放映中不出提示, 让画面干净
-  function prompt(idleLabel) {
-    if (st.phase === "running" || !onTop()) return null;
+  // 环廊 / 站点上的交互提示 (interact 每帧来问): null = 不出; 放映中不出提示, 让画面干净。
+  // 带站点 id = 只在那个站点上问 (人不在那儿的站点一律 null)
+  function prompt(idleLabel, station) {
+    if (st.phase === "running" || !at(station)) return null;
     if (st.phase === "idle") return { label: idleLabel, key: "F" };
     return { label: st.phase === "clearing" ? `${name} · 准备中` : `${name} · 放映中`, key: "" };
   }
 
   // 塔轴 / 环廊眼位 (取证用)
   st.tower = { x: TX, z: TZ, eye: eye() };
-  return { update, trigger, prompt, state: st, onTop, facing, offsite, eye, dry, spent, name };
+  return { update, trigger, prompt, state: st, onTop, at, facing, offsite, eye, dry, spent, name };
 }

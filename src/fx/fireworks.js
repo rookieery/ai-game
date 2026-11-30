@@ -26,9 +26,9 @@ import * as THREE from "three";
 import { CURTAIN_COLORS, CURTAIN_DEFAULTS, curtainPlan } from "./fw_curtain.js";
 
 const MAX = 20480;       // 星体池容量（7 站终曲 + 地标礼花逐帧实测峰值约 7300; 塔顶大秀 200% 密度时闪星会跨波累积, 峰值约 1.2 万; stats().overflow 应为 0）
-const HEAD_MAX = 160;    // 池首保留槽位: 彗星头专用, 最多 160 发同时在飞（常规粒子从 HEAD_MAX 起环形覆写, 不会侵占头部）
-                         // v2.1 是 16, v2.2 是 64 (大秀 200% 密度时一波 32–40 发); v2.4 是 160: 和风大秀的墙在 200% 密度下
-                         // 每秒约 40 发、飞行 2–3 秒, 在飞约 100 发 (槽位不够时先来的壳体让出亮头, 只剩尾迹)
+const HEAD_MAX = 256;    // 池首保留槽位: 彗星头专用, 最多 256 发同时在飞（常规粒子从 HEAD_MAX 起环形覆写, 不会侵占头部）
+                         // v2.1 是 16, v2.2 是 64, v2.4 是 160; v2.5 是 256: 门口花火阵 (实体发射管) 的弹飞 3–5.6 秒才到最高点,
+                         // 200% 密度下墙每秒约 40 发, 在飞峰值约 173 发 (槽位不够时先来的壳体让出亮头, 只剩尾迹)
 const GRAV = 3.2;        // 余烬重力（远小于真实 g, 梦幻缓坠）
 const DRAG_PER_S = 0.6;  // vel *= DRAG_PER_S^dt 的大气阻尼
 const SHELL_G = 7.5;     // 壳体升空重力（v0y 由炸点高度反解: v0y = sqrt(2·SHELL_G·h)）
@@ -447,6 +447,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   // ---------- 发射 ----------
   // aim 省略 = 常规弹（竖直上升 + 朝园心漂移, v.y 降到 V_BURST 即爆）
   // aim = { x, y, z, T } = 定向弹（地标礼花）: 飞满 T 秒恰好落在 (x, y, z)
+  // aim = { tube: true, v: [vx, vy, vz], T, tid } = 管口出膛（门口花火阵的实体发射管, 见 launchTube）: L 带 ax/ay/az 管轴
   // 发射架的弹: recipeId 省略 = 发射架自己的型号（F 点射 / 地标礼花 / 常规秀里没抽到新花型的弹）; 给了 = 用新花型炸开
   function launchShell(lid, aim, recipeId) {
     const L = launchers[lid];
@@ -464,17 +465,27 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     // 常规弹: 炸点高度 -> 反解初速（v.y 降到 V_BURST 时爆, 高度补回 V_BURST²/2g）
     const h = Math.max(20, height * (1 + (Math.random() - 0.5) * 0.16));
     const v0y = Math.sqrt(2 * SHELL_G * (h + 0.42));
-    // 管口点火: 迸火花 + 光脉冲（升空声在壳体入列后触发, 需要用到初速算升空时长）
-    _tp.set(L.x + (Math.random() - 0.5) * 0.24, L.mz, L.z + (Math.random() - 0.5) * 0.24);
+    // 管口出膛 (v2.5, 门口花火阵的实体发射管): 初速沿管轴, 管口不抖、炸点不散布 —— 弹看得见是从哪根管里出来的
+    const tube = !!aim?.tube;
+    // 管口点火: 迸火花 + 光脉冲（升空声在壳体入列后触发, 需要用到初速算升空时长）。管口出膛的火花顺着管轴喷
+    const jr = tube ? 0 : 0.12;
+    _tp.set(L.x + (Math.random() - 0.5) * 2 * jr, L.mz, L.z + (Math.random() - 0.5) * 2 * jr);
     for (let k = 0; k < 10; k++) {
-      _v.set((Math.random() - 0.5) * 3.4, 0.8 + Math.random() * 2.2, (Math.random() - 0.5) * 3.4);
+      if (tube) _v.set(L.ax * 3 + (Math.random() - 0.5) * 2.4, L.ay * 3 + 0.8 + Math.random() * 2, L.az * 3 + (Math.random() - 0.5) * 2.4);
+      else _v.set((Math.random() - 0.5) * 3.4, 0.8 + Math.random() * 2.2, (Math.random() - 0.5) * 3.4);
       spawn(_tp, _v, _c.set(COL_TRAIL), 0.22 + Math.random() * 0.22, 1.5 + Math.random() * 0.5);
     }
     mflash.position.copy(_tp);
     mflash.intensity = 14 * bright;
     const p = _tp.clone();
     let v, asc;
-    if (aim) {
+    if (tube) {
+      // v = 给定初速 × 管轴 (由调用方算好), 飞满 T 秒在 p + v·T − ½g·T² 炸 (大秀脚本按「升到最高点炸」给定 v 和 T)
+      v = new THREE.Vector3(aim.v[0], aim.v[1], aim.v[2]);
+      asc = aim.T;
+      _bp.copy(p).addScaledVector(v, asc);
+      _bp.y -= 0.5 * SHELL_G * asc * asc;
+    } else if (aim) {
       // 定向: 炸点加少量散布（垂直于射向 ±1m / 高度 ±2%）;
       // p(T) = q → v = (q − o)/T + ½·g·T（竖直）; T 由 ascentTime 按炸点高度给出
       const T = aim.T ?? ascentTime(aim.y - L.mz);
@@ -508,15 +519,16 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     if (headOwner[head]) headOwner[head].head = -1;
     headCursor = (headCursor + 1) % HEAD_MAX;
     const sh = aim
-      ? { p, v, kind, color, head, acc: 0, T: asc, p0: p.clone(), aid: aim.aid ?? null, recipe, ci }
-      : { p, v, kind, color, head, acc: 0, T: 0, v0y: v.y, recipe, ci };
+      ? { p, v, kind, color, head, acc: 0, T: asc, p0: p.clone(), aid: aim.aid ?? null, recipe, ci, sg: L.gain ?? 1 }   // sg = 这一发的音量倍率 (随发射点给)
+      : { p, v, kind, color, head, acc: 0, T: 0, v0y: v.y, recipe, ci, sg: L.gain ?? 1 };
     sh.show = !!show;
     headOwner[head] = sh;
     shells.push(sh);
     // 升空声: 管口闷响 + 连续哨音。哨音响到炸点为止, 时长 = 实际升空时间（与壳体积分同口径）;
     // endDist = 炸点到听者的距离, 哨音收尾落在「炸点时刻 + 炸点声延迟」
-    if (audio && voiced("launch", recipe ? recipeOf(recipe) : null)) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist });
-    onLaunch?.({ t: now, x: p.x, y: p.y, z: p.z, kind, recipe, aimed: !!aim, show: !!show, T: asc });
+    if (audio && voiced("launch", recipe ? recipeOf(recipe) : null)) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist, gain: L.gain ?? 1 });
+    onLaunch?.({ t: now, x: p.x, y: p.y, z: p.z, kind, recipe, aimed: !!aim, show: !!show, T: asc,
+      vx: v.x, vy: v.y, vz: v.z, tid: aim?.tid ?? null });   // v2.5: 初速 (取证核对「沿管轴出膛」) 与管号
   }
 
   // 白热爆闪帧: 数颗超大短命白粒子, 爆裂瞬间的"裂"感
@@ -689,7 +701,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     flash.color.copy(R ? hexCol(R.col ?? R.cols[sh.ci % R.cols.length]) : sh.color);
     flash.intensity = (R ? R.flash : sh.kind === "A" ? 60 : sh.kind === "B" ? 38 : 50) * bright;
     // 爆裂声: 声延迟 / 距离衰减 / 空气吸声 / 声像由播放引擎按炸点位置处理（新花型借用最接近的原有音色）
-    if (audio && voiced("burst", R)) audio.fireworkBurst(R ? R.sound : sh.kind, acoustics(sh.p));
+    if (audio && voiced("burst", R)) audio.fireworkBurst(R ? R.sound : sh.kind, { ...acoustics(sh.p), gain: sh.sg ?? 1 });
   }
 
   // ---------- 星体模式 1 / 2 的每帧行为 ----------
@@ -1032,6 +1044,16 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       launchFrom(site, aim, recipeId, true);
       return true;
     },
+    // 管口出膛 (v2.5, 门口花火阵): tube = 清单里的管 { id, x, z, mz (管口高), ax, ay, az (管轴单位向量) };
+    // v = 初速大小 (米/秒, 沿管轴); T = 飞行时长 (秒)。只受重力, p(T) = 管口 + v·T − ½g·T², 闭式解、到点即炸。
+    // aid = 调用方给这一发的标号 (大秀脚本传脚本表里的那一项), onBurst 原样带回 —— 取证时逐发核对「炸在脚本位置」
+    launchTube(tube, v, T, recipeId, aid = null) {
+      if (!recipeOf(recipeId) || !tube || ![tube.x, tube.z, tube.mz, tube.ax, tube.ay, tube.az, v, T].every(Number.isFinite)) return false;
+      // 清单里的管没有发射架的型号 (kind): 出膛一开始就按型号取常规弹的配色, 不补上会 TypeError (验收 C1 抓到: 表面照常放, 1024 发一发没出膛)
+      launchFrom({ x: tube.x, z: tube.z, mz: tube.mz, ax: tube.ax, ay: tube.ay, az: tube.az, kind: "A", gain: tube.gain ?? 1 },
+        { tube: true, v: [tube.ax * v, tube.ay * v, tube.az * v], T, tid: tube.id ?? null, aid }, recipeId, true);
+      return true;
+    },
     launchShowFrom(lid, recipeId) {
       const L = launchers[lid];
       if (!L || (recipeId && !recipeOf(recipeId))) return false;
@@ -1060,6 +1082,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     stats: () => ({
       overflow, salutesQueued, alive: aliveN, pending: pending.length, shells: shells.length,
       stars: starN, strobes: strobeN, embers: eAlive, emberOverflow,
+      shows: showCount,                         // 已排过几轮常规秀 (每 4 轮一轮终曲): 取证按它对齐轮次, 别假设从 0 起 (v2.5)
       poolMax: MAX, emberMax: EMAX,                 // 两池容量 (取证打印用)
     }),
   };

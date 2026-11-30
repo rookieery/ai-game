@@ -33,6 +33,19 @@ const errors = [];
 async function openPage(ctxOpts, hideHud) {
   const ctx = await browser.newContext(ctxOpts);
   const pg = await ctx.newPage();
+  // 变异测试 (2026-11-30): MUT = hold (金瀑布的尾 9 秒不衰减) | line (条带画成直线: 不受阻尼和重力) | wide (线宽 × 32) | floor (轨迹加亮度底线) —— 对应的判据应当挂
+  //   用 page.route 把 dev 服务器吐出的 fw_trails.js 改一行, 不动仓库里的文件。用法: MUT=hold ONLY=B,C node scripts/verify_fw_trails_jp.mjs
+  const MUT = {
+    hold: ['tail: { hold: 0.5, tau: 1.2 }, w: 0.9, col: "#F8AE58"', 'tail: { hold: 9.0, tau: 1.2 }, w: 0.9, col: "#F8AE58"'],
+    line: ["float e = (1.0 - exp(-kd * s)) / kd;", "float e = s;"],
+    wide: ["float fw = aT.z * pow(dep, uDepW);", "float fw = aT.z * 32.0 * pow(dep, uDepW);"],   // 线宽 ×32 ≈ 24 像素宽 (×8 才 6 像素, 够不到 12 像素外的采样点)
+    floor: ["(vAP < vHold ? 1.0 : exp(-(vAP - vHold) / vTau))", "(vAP < vHold ? 1.0 : max(exp(-(vAP - vHold) / vTau), 0.3))"],   // 轨迹加亮度底线 (2026-11-28 被用户否掉的那类)
+  }[process.env.MUT];
+  if (MUT) {
+    const mod = await (await fetch(`${BASE_URL}/src/fx/fw_trails.js`)).text();
+    if (!mod.includes(MUT[0])) throw new Error(`变异的原文没找到: ${MUT[0]}`);
+    await pg.route("**/src/fx/fw_trails.js*", (route) => route.fulfill({ status: 200, contentType: "application/javascript", body: mod.replace(MUT[0], MUT[1]) }));
+  }
   pg.on("console", (m) => { if (m.type() === "error" && !m.text().includes("favicon")) errors.push(m.text()); });
   pg.on("pageerror", (e) => errors.push(String(e)));
   await pg.goto(BASE_URL, { waitUntil: "domcontentloaded" });
@@ -145,6 +158,8 @@ const measure = (pg, pairImgs, pts) => pg.evaluate(async ([on, off, pts, loadSrc
 const clean = (arr) => arr.filter((q) => !q.out && q.off < 110);
 const vals = (arr) => clean(arr).map((q) => q.d);
 const med = (a) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+// 按条带归组: { 条带下标: 该采样点的「有 − 无」亮度 } (出画的点不要)
+const byStrand = (arr, nm) => Object.fromEntries(arr.filter((q) => q.nm === nm && !q.out).map((q) => [q.i, q.d]));
 // 从在场的条带里挑「孤立」的: 星体 (亮头) 互相至少隔开 gap 像素、离画面边缘至少 40 像素
 const isolated = (pg, age, gap) => pg.evaluate(([age, gap]) => {
   const all = window.__game.fwTrails.strands(window.__t0 + age), W = window.__W, H = window.__H;
@@ -175,6 +190,10 @@ const page = await openPage({ viewport: { width: 1280, height: 720 } }, false);
 await setS(page, "bloomStrength", 0);   // 像素判据要干净: 关掉辉光
 await stand(page);
 await rig(page);
+// 等烟花两池空下来再取证。「入园后 8s 首秀」按页面时钟计: 资产加载慢时 (2026-11-30 起页面多了门口花火阵的 glb, 按钮晚到几秒) 入园那一刻已经过了点,
+// 第一轮自动烟花在 openPage 关掉它之前的 1.5s 窗口里就放出去了, 升空的弹沿途撒余烬 —— 下面的 A5 (线型花型不占两池) 读到的就是这些余烬
+// (回归 regress10 的 A5 因此挂掉: 余烬 247–435)。以前只是因为加载快才没撞上
+const settled = await page.waitForFunction(() => { const s = window.__game.fireworks.stats(); return s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers === 0; }, null, { timeout: 40000 }).then(() => true).catch(() => false);
 const a0 = await page.evaluate(() => {
   const g = window.__game, fw = g.fireworks, tr = g.fwTrails;
   return { hasTr: !!tr, hooked: !!tr && fw.onRibbons === tr.spawn, recipes: fw.recipes, show: fw.showRecipes, order: tr?.mesh.renderOrder,
@@ -206,7 +225,7 @@ const ribSt = await page.evaluate(() => window.__game.fireworks.stats());
 check("A4 七种线型花型各出多少根 (与 fx/fw_trails.js 的配方一致), 全部进了条带池; 口径 = 炸点距离 / 140m",
   Object.keys(N_RIBBON).every((id) => rib[id].ok && rib[id].n === N_RIBBON[id] && rib[id].same && Math.abs(rib[id].k - expK) < 0.01),
   Object.keys(N_RIBBON).map((id) => `${id} ${rib[id].n}/${N_RIBBON[id]} 星体寿命 ${rib[id].life.map((v) => v.toFixed(1)).join("–")}s`).join("; ") + ` | 口径 ${rib.kiku.k.toFixed(3)}`);
-check("A5 线型花型不占星体池的带尾迹星体与余烬池 (每发只补一撮 0.1 秒的爆裂白闪)", Object.values(rib).reduce((s, q) => s + q.n, 0) > 0 && ribSt.stars === 0 && ribSt.embers === 0,
+check("A5 线型花型不占星体池的带尾迹星体与余烬池 (每发只补一撮 0.1 秒的爆裂白闪)", Object.values(rib).reduce((s, q) => s + q.n, 0) > 0 && settled && ribSt.stars === 0 && ribSt.embers === 0,
   `带尾迹星体 ${ribSt.stars}, 余烬 ${ribSt.embers}`);
 // 点状星逐发测: 计数在积分循环里顺手数, 晚一帧才更新 → 炸完后等两帧再读
 const starRes = {};
@@ -268,20 +287,31 @@ if (ONLY.has("B")) {
     const pts = await samples(page, iso.pick, age, (q, s1, posAt, proj) => {
       const s = Math.max(s1 - 0.05, 0.03), p = proj(posAt(s, q)), h = proj(posAt(s1, q));
       const dx = h[0] - p[0], dy = h[1] - p[1], l = Math.hypot(dx, dy) || 1;      // 屏幕上的运动方向 → 垂直方向
-      const out = [{ nm: "head", p }, { nm: "side", p: [p[0] - (dy / l) * 12, p[1] + (dx / l) * 12] }];
-      if (s1 > 0.6) out.push({ nm: "mid", p: proj(posAt(0.4, q)) }, { nm: "nodrag", p: proj([q.x + q.vx * 0.4, q.y + q.vy * 0.4, q.z + q.vz * 0.4]) });   // 0.4 秒走过的位置: 解析解 / 初速 × 时间
+      const out = [{ nm: "head", p }, { nm: "sideL", p: [p[0] - (dy / l) * 12, p[1] + (dx / l) * 12] }, { nm: "sideR", p: [p[0] + (dy / l) * 12, p[1] - (dx / l) * 12] }];
+      if (s1 > 0.6) out.push({ nm: "mid", p: proj(posAt(0.4, q)) },   // 0.4 秒走过的位置: 解析解
+        { nm: "nodrag", p: proj([q.x + q.vx * 0.4, q.y + q.vy * 0.4, q.z + q.vz * 0.4]) },   // 对照: 按「初速 × 时间」(不受阻尼和重力) 算的位置, 0.4 秒 / 0.5 秒各一点
+        { nm: "nodrag5", p: proj([q.x + q.vx * 0.5, q.y + q.vy * 0.5, q.z + q.vz * 0.5]) });
       return out;
     });
     const m = await measure(page, await pair(page), pts);
-    const v = (nm) => vals(m.filter((q) => q.nm === nm));
-    const head = v("head"), side = v("side"), mid = v("mid"), nod = v("nodrag");
+    const head = vals(m.filter((q) => q.nm === "head"));
     check(`B${i} 巨菊 ${age} 秒: 星体的亮处就在解析解的位置上 (${iso.n} 根里挑出 ${iso.pick.length} 根孤立的; 干净天区上 ${head.length} 个采样点, 中位亮度 ≥ 45 且 ≥ 80% 的点 ≥ 35)`,
       iso.n === 10 && head.length >= 3 && med(head) >= 45 && head.filter((d) => d >= 35).length >= 0.8 * head.length,
       `亮处「有 − 无」: ${head.map((d) => d.toFixed(0)).join(" ")}`);
-    check(`B${i + 1} 巨菊 ${age} 秒: 同一根旁边 12 像素处是暗的 (≥ 80% 的点 < 12)${age === 1 ? "; 同一根 0.4 秒走过的位置亮 (中位 ≥ 35), 而按「初速 × 0.4 秒」(不受阻尼和重力) 算的位置是暗的 (≥ 80% 的点 < 12) —— 画的就是阻尼 + 重力的轨迹" : ""}`,
-      side.length >= 2 && side.filter((d) => d < 12).length >= 0.8 * side.length &&
-        (age !== 1 || (mid.length >= 2 && nod.length >= 2 && med(mid) >= 35 && nod.filter((d) => d < 12).length >= 0.8 * nod.length)),
-      `侧旁 ${side.map((d) => d.toFixed(0)).join(" ")}` + (age === 1 ? ` | 0.4 秒处: 解析解 ${mid.map((d) => d.toFixed(0)).join(" ")} / 初速 × 时间 ${nod.map((d) => d.toFixed(0)).join(" ")}` : ""));
+    // 对照点会被邻根的尾迹压亮 (2026-11-30 实测 80 轮: 旁边 12 像素的点单侧 5–7%、两侧同时不到 1%; 错误位置 0.4 秒处 7%、0.5 秒处 3.5%)。
+    // 原来只采一侧、按点数算「≥ 80% 暗」→ 约 16% 的轮数随机挂 (B2) —— 改成逐根看: 每根取较暗的一侧 / 两个错误位置里暗的那个
+    const S = byStrand(m, "sideL"), SR = byStrand(m, "sideR"), pairs = Object.keys(S).filter((k) => k in SR), thin = pairs.filter((k) => Math.min(S[k], SR[k]) < 12);
+    const sideTxt = pairs.map((k) => Math.min(S[k], SR[k]).toFixed(0)).join(" ");
+    if (age === 1) {
+      const M = byStrand(m, "mid"), N4 = byStrand(m, "nodrag"), N5 = byStrand(m, "nodrag5");
+      const midOk = Object.keys(M).filter((k) => M[k] >= 35), wrong = Object.keys(N4).filter((k) => k in N5), wrongOk = wrong.filter((k) => Math.min(N4[k], N5[k]) < 12);
+      check("B2 巨菊 1 秒: 同一根两侧旁 12 像素处是暗的 (每根取较暗的一侧; ≥ 80% 的根 < 12); 同一根 0.4 秒走过的位置亮 (≥ 80% 的根 ≥ 35); 而按「初速 × 时间」(不受阻尼和重力) 算的位置是暗的 (0.4 秒 / 0.5 秒各一点, 每根至少一点 < 12; ≥ 80% 的根) —— 画的就是阻尼 + 重力的轨迹",
+        pairs.length >= 3 && thin.length >= 0.8 * pairs.length && Object.keys(M).length >= 3 && midOk.length >= 0.8 * Object.keys(M).length &&
+          wrong.length >= 3 && wrongOk.length >= 0.8 * wrong.length,
+        `两侧取小 ${sideTxt} | 0.4 秒处: 解析解 ${Object.values(M).map((d) => d.toFixed(0)).join(" ")} / 初速 × 时间 (0.4s·0.5s) ${wrong.map((k) => `${N4[k].toFixed(0)}·${N5[k].toFixed(0)}`).join(" ")}`);
+    } else {
+      check("B4 巨菊 2.6 秒: 同一根两侧旁 12 像素处是暗的 (每根取较暗的一侧; ≥ 80% 的根 < 12)", pairs.length >= 3 && thin.length >= 0.8 * pairs.length, `两侧取小 ${sideTxt}`);
+    }
   }
   await page.evaluate(() => { window.__game.fwTrails.recipes.kiku.n = 500; });
   await reset(page);
@@ -331,10 +361,13 @@ if (ONLY.has("C")) {
     km[age] = { head: vals(mm.filter((q) => q.nm === "head")), mid: vals(mm.filter((q) => q.nm === "mid")) };
   }
   await page.evaluate(() => { window.__game.fwTrails.recipes.kamuro.n = 100; });
-  check("C4 金瀑布不会从根部一直亮到尾部 (用户 2026-11-29): 1.5 秒时头身后亮 (中位 ≥ 35)、刚走过 1.2 秒的中段还亮 (中位 ≥ 15); 4 秒时中段 (已过去 3.7 秒) 不到头身后的一半; 5.5 秒时中段归零 (< 10), 头身后照常亮",
-    [1.5, 4, 5.5].every((a) => km[a].head.length >= 3 && km[a].mid.length >= 3) && med(km[1.5].head) >= 35 && med(km[1.5].mid) >= 15 &&
-      med(km[4].mid) <= 0.5 * med(km[4].head) && med(km[5.5].mid) < 10 && med(km[5.5].head) >= 30,
-    `1.5s 头身后 ${km[1.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[1.5].mid.map((d) => d.toFixed(0)).join(" ")} | 4s 头身后 ${km[4].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[4].mid.map((d) => d.toFixed(0)).join(" ")} | 5.5s 头身后 ${km[5.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[5.5].mid.map((d) => d.toFixed(0)).join(" ")}`);
+  // 4 秒那一项只作参考: 金瀑布的星体落回来时会重新照亮自己走过的路 (上、下两段条带在空间里重合, 加色叠加), 这一刻中段亮不亮取决于它什么时候落回来 —— 随机。
+  // 原判据「4 秒时中段不到头身后的一半」的自然范围 0.11–0.75、中位 0.49, 线正好压在中位数上 (60 轮里只有一半通过) → 判据挪到 5.5 秒:
+  // 那时各根都已落回, 中段亮度的中位 0–11.5 (线 15)、最暗的一根 0–4 (线 5); 而「亮」的水平 (1.5 秒时) 最低 50 (2026-11-30 实测 60 轮)
+  check("C4 金瀑布不会从根部一直亮到尾部 (用户 2026-11-29): 1.5 秒时头身后亮 (中位 ≥ 35)、刚走过 1.2 秒的中段还亮 (中位 ≥ 15); 5.5 秒时中段熄了 (中位 < 15, 最暗的一根 < 5), 头身后照常亮 (中位 ≥ 30)",
+    [1.5, 5.5].every((a) => km[a].head.length >= 3 && km[a].mid.length >= 3) && med(km[1.5].head) >= 35 && med(km[1.5].mid) >= 15 &&
+      med(km[5.5].mid) < 15 && Math.min(...km[5.5].mid) < 5 && med(km[5.5].head) >= 30,
+    `1.5s 头身后 ${km[1.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[1.5].mid.map((d) => d.toFixed(0)).join(" ")} | 4s (参考) 头身后 ${km[4].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[4].mid.map((d) => d.toFixed(0)).join(" ")} | 5.5s 头身后 ${km[5.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[5.5].mid.map((d) => d.toFixed(0)).join(" ")}`);
   // 地面喷泉: 每颗火星只亮头身后约半秒的一段, 喷口那一段不画 —— 喷口上是暗的, 头身后的那一截亮。
   // 喷口摆在正前方 60 米、与眼睛齐高 (悬在空中), 口径仍按 200 米给 (画面上比实放大约 3.3 倍): 任何一颗火星的条带下端离喷口都至少 12 像素,
   // 5×5 采样窗里只可能出现「不该画的东西」。原来摆在 200 米外的地面上 (视线是俯角 11.75°): 朝镜头飞的低仰角火星相对视线爬得慢, 条带下端离喷口

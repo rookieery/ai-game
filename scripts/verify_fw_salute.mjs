@@ -59,8 +59,10 @@ async function openPage(ctxOpts) {
     await pg.evaluate(() => document.getElementById("enter-btn").click());
     await pg.waitForFunction(() => window.__game && window.__game.state === "walk", { timeout: 8000 });
   });
-  await pg.waitForTimeout(1500);
+  // 一进园就关自动秀, 再等页面稳。「入园后 8s 首秀」按页面时钟计: 资产加载慢时 (2026-11-30 起页面多了门口花火阵的 glb) 先等 1.5s 再关,
+  // 首轮就抢在关掉之前放出去了 —— E 段按「第 4 轮 / 第 8 轮是终曲」数轮次, 多一轮就整体错一位 (回归 regress10 的 E3 / E4 就是这么挂的)
   await pg.evaluate(() => window.__settings.store.set("fireworkPeriod", 0)); // 关自动秀, 逐项取证
+  await pg.waitForTimeout(1500);
   return pg;
 }
 
@@ -359,6 +361,12 @@ if (ONLY.has("E")) {
   await store("fireworkSalute", false);
   const r = await page.evaluate(() => ["tower", "wheel", "coaster"].map((id) => window.__game.fireworks.salute(id)));
   check("E1 开关关: 三处 salute() 全部拒绝", r.every((x) => x === false), JSON.stringify(r));
+  // 轮次对齐: 常规秀每 4 轮一轮终曲 (fireworks 内部计数)。关自动秀之前若已放过一轮, 下面按轮次数的终曲就错一位 ——
+  // 读计数把它补齐到 4 的倍数 (礼花关着, 补的这几轮什么都不排)
+  // EXTRA_ROUND=1 (测试这个对齐本身): 先故意多排一轮, 对齐逻辑应当把它补回去
+  if (process.env.EXTRA_ROUND === "1") { await page.evaluate(() => window.__game.fireworks.debugShow()); await drain(40000); }
+  const mis = (4 - ((await page.evaluate(() => window.__game.fireworks.stats().shows)) % 4)) % 4;   // 还差几轮才到 4 的倍数
+  for (let k = 0; k < mis; k++) { await page.evaluate(() => window.__showWithRand(0.51)); await drain(40000); }
   const deltas = [];
   for (let k = 0; k < 4; k++) { // 第 4 轮是终曲 (每 4 轮一次)
     const q0 = await q();

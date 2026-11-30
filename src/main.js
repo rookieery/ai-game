@@ -61,6 +61,8 @@ let fwShowJp = null;
 const SHOW_FACTORIES = { classic: createFireworkShow, kiku: createFireworkShowJp };
 // 分发 (v2.4): 交互层 / F 键只认这个对象, 它转给设置「大秀曲目」选的那一场。
 // 同一时间只能有一场在放: 有大秀在放映 (清场 / 放映 / 收尾) 时, 提示与触发都只认这一场 —— 放映中改曲目、或另一场来点, 都不生效
+// v2.5 两个站点: 大门口的点火台 (固定放门口这一场 = 和风·菊, 不管下拉框选的是什么) 和 缠魂塔环廊 (放下拉框选的那一场)。
+//   站到大门口的点火台旁先问它; 别的大秀正在放时那里只说明原因 (同发射架旁的口径), 不出键帽
 const fwShows = {
   shows: () => SHOW_PROGRAMS.map((p) => fwShows.byId[p.id]).filter(Boolean),
   byId: {},
@@ -71,8 +73,22 @@ const fwShows = {
     const id = settings.values[SHOW_PROGRAM_KEY] ?? SHOW_PROGRAM_DEFAULT;
     return this.byId[id] ?? this.byId[SHOW_PROGRAM_DEFAULT] ?? null;   // 曲目被撤掉 / 没建起来 → 回到默认那一场
   },
-  trigger() { const s = this.current(); return s ? s.trigger() : false; },
-  prompt() { const s = this.current(); return s ? s.prompt() : null; },
+  atGate() { return !!this.byId.kiku?.at("gate"); },
+  trigger() {
+    if (this.atGate()) return this.byId.kiku.trigger("gate");
+    const s = this.current();
+    return s ? s.trigger("tower") : false;
+  },
+  prompt() {
+    const jp = this.byId.kiku;
+    if (jp?.at("gate")) {
+      const act = this.active();
+      if (act && act !== jp && jp.state.phase === "idle") return { label: "烟花大秀进行中 · 请稍候", key: "" };
+      return jp.prompt("gate");
+    }
+    const s = this.current();
+    return s ? s.prompt("tower") : null;
+  },
   update(dt) { for (const s of this.shows()) s.update(dt); },
   applySettings(v) { for (const s of this.shows()) s.applySettings(v); },
 };
@@ -134,6 +150,19 @@ async function boot() {
     console.warn("[park] colliders.json 加载失败, 使用空碰撞");
   }
   window.__park = park;
+  // 门口花火阵 (烟花 v2.5, 和风大秀「菊」的实体发射器 + 两座点火台; 源头 model/gate_launchers, 同步成 gate_launchers.glb):
+  // 清单灯要赶在 setParkLights 之前并入, 碰撞圆要赶在下方 createPlayer 拷贝碰撞表之前并入 (环廊上点火台的那颗圆带 y0/y1: 只在环廊这一层挡人)
+  let gate = null;
+  try {
+    gate = await (await fetch("/assets/models/colliders_gate_launchers.json")).json();
+    if (park) {
+      park.lights = [...(park.lights ?? []), ...(gate.lights ?? [])];
+      park.circles = [...(park.circles ?? []), ...(gate.circles ?? [])];
+      park.gate = gate;
+    }
+  } catch {
+    console.warn("[park] colliders_gate_launchers.json 加载失败, 门口没有花火阵, 和风大秀点不了");
+  }
   // 园区清单灯 (墓园守墓灯等): 按 colliders.json 的 lights 定位, 再按持久化设置换算一次强度 (灯体已在 world 里建好)
   world.setParkLights(park?.lights);
   world.applySettings(settings.values);
@@ -195,6 +224,10 @@ async function boot() {
   loadGLB("/assets/models/salute_launcher.glb", manager)
     .then((root) => scene.add(root))
     .catch(() => console.warn("[park] salute_launcher.glb 加载失败, 垂柳塔发射架不可见"));
+  // 门口花火阵 (v2.5): 实体发射器 90 根管 + 两座点火台, 世界坐标。也是小资产, 不等它; 加载失败只是看不见发射器 (清单在, 大秀照常放)
+  loadGLB("/assets/models/gate_launchers.glb", manager)
+    .then((root) => scene.add(root))
+    .catch(() => console.warn("[park] gate_launchers.glb 加载失败, 门口花火阵不可见"));
   wind = createWind(parkRoot); // 风摆 (草/柳/松/枯梢) + 南瓜灯发光联动
   wind.applySettings(settings.values);
   updates.push(wind);
