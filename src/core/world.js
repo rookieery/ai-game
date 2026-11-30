@@ -1,10 +1,12 @@
 // 世界氛围：极光天穹 / 星空 / 月亮 / 场景雾 / 广场暖光（地面雾潭在 fx/mist.js）
 import * as THREE from "three";
+import { nightK } from "./config.js";
 
 const AURORA_FRAG = /* glsl */ `
   varying vec3 vDir;
   uniform float uTime;
   uniform float uAurora;
+  uniform float uNight;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   float vnoise(vec2 p) {
@@ -31,7 +33,8 @@ const AURORA_FRAG = /* glsl */ `
     vec3 aurora = mix(vec3(0.18, 0.75, 0.52), vec3(0.45, 0.30, 0.85),
                       fbm(vec2(uTime * 0.04, d.y * 3.0)));
     col += aurora * curtain * uAurora;
-    gl_FragColor = vec4(col, 1.0);
+    // × uNight = 设置「夜色亮度」的线性系数 (100% = 1 = 原来的夜色): 底色与极光一起缩放 —— 烟花 / 灯火不乘它, 天暗下去对比才出得来
+    gl_FragColor = vec4(col * uNight, 1.0);
   }
 `;
 
@@ -56,9 +59,13 @@ function makeMistTexture() {
   return tex;
 }
 
+// 天穹没画到之处的底色 / 场景雾色（远处景物没入的颜色；漂雾的 fogMix 每帧抄它）。两者都随「夜色亮度」缩放, 见 applySettings
+const BG_COLOR = "#060812";
+const FOG_COLOR = "#0a0c1e";
+
 export function createWorld(scene) {
-  scene.background = new THREE.Color("#060812");
-  scene.fog = new THREE.FogExp2("#0a0c1e", 0.0055); // v3 扩园 r150: 降密度保摩天轮顶俯瞰全园
+  scene.background = new THREE.Color(BG_COLOR);
+  scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0055); // v3 扩园 r150: 降密度保摩天轮顶俯瞰全园
 
   // 亮度基准（applySettings 以此换算百分比）
   const BASE = {
@@ -67,6 +74,7 @@ export function createWorld(scene) {
     bay: 30, north: 42, east: 26,   // v3 分区灯: 幽灵港 / 北过山车 / 东南秘境
     fog: 0.0055, aurora: 0.85,
     starOpacity: 0.9,
+    moonGlow: 0.4,                  // 月亮光晕的不透明度
   };
 
   // 月光 + 环境
@@ -136,7 +144,8 @@ export function createWorld(scene) {
   }
 
   // 极光天穹（r150 园区 + 420+ 远景: 半径 700）
-  const skyUniforms = { uTime: { value: 0 }, uAurora: { value: BASE.aurora } };
+  // uNight = 「夜色亮度」的线性系数 (底色 + 极光一起乘; applySettings 写入)
+  const skyUniforms = { uTime: { value: 0 }, uAurora: { value: BASE.aurora }, uNight: { value: 1 } };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(700, 32, 18),
     new THREE.ShaderMaterial({
@@ -178,7 +187,7 @@ export function createWorld(scene) {
   scene.add(moonDisc);
   const glowTex = makeMistTexture();
   const moonGlow = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: glowTex, color: "#d9dcff", transparent: true, opacity: 0.4, fog: false })
+    new THREE.SpriteMaterial({ map: glowTex, color: "#d9dcff", transparent: true, opacity: BASE.moonGlow, fog: false })
   );
   moonGlow.scale.set(170, 170, 1);
   moonGlow.position.copy(moonDisc.position);
@@ -192,8 +201,12 @@ export function createWorld(scene) {
   // 应用设置面板（百分比 -> 实际参数）
   function applySettings(s) {
     const pct = (k) => Math.min(200, Math.max(0, s[k] ?? 100)) / 100;
-    moon.intensity = BASE.moon * pct("moonLight");
-    hemi.intensity = BASE.hemi * pct("moonLight");
+    // 「夜色亮度」(2026-11-30): 环境层统一乘的线性系数 —— 天穹 (底色 + 极光) / 月晕 / 雾色 / 背景色 / 月光与环境光 (fx/mist.js 里还有漂雾的冷色)。
+    // 灯火 (点光 / 自发光材质)、烟花、星星、月盘、辉光、曝光都不乘。与「月光与环境光」「极光强度」相乘叠加 (那两个管相对配比, 这个管总亮度);
+    // 100% 时处处乘 1, 画面与加这项之前逐值相同
+    const night = nightK(s.nightBrightness);
+    moon.intensity = BASE.moon * pct("moonLight") * night;
+    hemi.intensity = BASE.hemi * pct("moonLight") * night;
     plaza1.intensity = BASE.plaza1 * pct("parkLampLight");
     plaza2.intensity = BASE.plaza2 * pct("parkLampLight");
     gate.intensity = BASE.gate * pct("parkLampLight");
@@ -202,8 +215,12 @@ export function createWorld(scene) {
     east.intensity = BASE.east * pct("parkLampLight");
     for (const slot of parkLights) slot.light.intensity = slot.base * pct(slot.key); // 清单灯各随自己的滑杆 (墓园守墓灯与门灯: graveyardLight)
     scene.fog.density = BASE.fog * pct("fogDensity");
+    scene.fog.color.set(FOG_COLOR).multiplyScalar(night); // 雾色跟天穹一起暗: 远处景物没入的颜色不比天亮 (漂雾的 fogMix 每帧抄这里)
+    scene.background.set(BG_COLOR).multiplyScalar(night);
     skyUniforms.uAurora.value = BASE.aurora * pct("auroraLight");
+    skyUniforms.uNight.value = night;
     starMat.opacity = Math.min(1, BASE.starOpacity * pct("starBrightness"));
+    moonGlow.material.opacity = BASE.moonGlow * night; // 月晕跟着夜色走 (月亮本体不跟: 它是光源)
     const n = Math.round(Math.min(3000, Math.max(200, s.starCount)));
     if (n !== curStarCount) {
       const old = stars.geometry;

@@ -86,6 +86,10 @@ export const SETTINGS_GROUPS = [
   {
     name: "画面",
     items: [
+      // 夜色亮度 (2026-11-30): 夜空与环境光的总亮度 —— 天穹 (底色 + 极光) / 月晕 / 雾色 / 月光与环境光 / 漂雾冷色 乘同一个线性系数 (core/world.js、fx/mist.js);
+      // 灯火 (点光 / 自发光)、烟花、星星、月盘、辉光、曝光都不乘 —— 天暗下去, 烟花和灯串的对比才出得来。
+      // 与「月光与环境光」「极光强度」相乘叠加。实测画面亮度在这段暗部与滑杆近似成正比: 接近真实夜空约 20–30%, 5% 以下全黑
+      { key: "nightBrightness", label: "夜色亮度", min: 0, max: 200, step: 5, def: 100, fmt: pct }, // 基准 1.0 (线性系数, 见 nightK)
       { key: "bloomStrength", label: "辉光强度", min: 0, max: 200, step: 5, def: 100, fmt: pct }, // 基准 0.30
       { key: "bloomThreshold", label: "辉光阈值", min: 0, max: 100, step: 1, def: 85, fmt: pct }, // 绝对值 0-1 (100%=1.0)
       { key: "exposure", label: "整体曝光", min: 30, max: 200, step: 5, def: 100, fmt: pct }, // 基准 0.95 (ACES)
@@ -95,6 +99,12 @@ export const SETTINGS_GROUPS = [
 
 function pct(v) {
   return `${v}%`;
+}
+
+// 「夜色亮度」的线性系数 (core/world.js 与 fx/mist.js 的 applySettings 共用): 100% = 1 = 原来的夜色, 0% = 天空与环境光全灭。
+// 先除 100 再钳 0–2 —— 反例见 fx/wisps.js 的旧写法 (先钳后除, 整段滑杆都成了 0.02)
+export function nightK(v) {
+  return Math.min(2, Math.max(0, (v ?? 100) / 100));
 }
 
 const STORE_KEY = "hnc-settings-v1";

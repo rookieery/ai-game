@@ -1,6 +1,7 @@
 // 雾潭特效：蓬松雾团（实例化 billboard）+ 贴地雾层（fbm 圆盘）+ 灯光暖晕染色
 // 替代旧 world.js 的 9 片竖直雾板：团状、贴地、随风漂移、内部翻滚、越界回绕
 import * as THREE from "three";
+import { nightK } from "../core/config.js";
 
 // ---------- 程序化雾团贴图（零外部素材） ----------
 // 512x256，左右两朵不同形态的棉絮（随机小圆斑堆叠 + 径向衰减遮罩），实例按种子取半边
@@ -251,6 +252,7 @@ export function createMist(scene, world) {
   const atlas = makePuffAtlas();
   const cool = new THREE.Color("#5e6c96");
   const warm = new THREE.Color("#ffb066");
+  const COOL_BASE = cool.clone(); // 冷色的基准: 「夜色亮度」每次从它乘系数写回 uCool (见 applySettings)
 
   // 共享 uniform（雾团与地面层同源，改一处全生效）
   const uni = {
@@ -383,6 +385,9 @@ export function createMist(scene, world) {
     const pct = (key) => Math.min(200, Math.max(0, s[key] ?? 100)) / 100;
     uni.uGlobalAlpha.value = BASE.mist * pct("mistDensity");
     staticGain = pct("parkLampLight");
+    // 「夜色亮度」(2026-11-30): 只压没被灯照到的冷色 (月光下的雾), 与天穹 / 雾色同一个线性系数 (core/world.js 的 applySettings);
+    // 灯染的暖色不乘 —— 灯下的雾是被灯照亮的, 和灯火一样不随夜色变暗
+    uni.uCool.value.copy(COOL_BASE).multiplyScalar(nightK(s.nightBrightness));
   }
 
   return { update, applySettings };
