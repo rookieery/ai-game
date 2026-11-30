@@ -1,4 +1,6 @@
 // 烟花系统 v2: 三型发射器 × 全弹道可见 × 6 站布点（+ 过山车顶旁第 7 座垂柳塔）+ 自动秀编排 + F 点射 + 地标礼花
+// v2.6 地面烟花件 (2026-11-30, 和风大秀「开场」重构): 带 tracer 的花型出膛时经专用钩子 onAscent 把初速交给 fx/fw_ground.js —— 那边画升空亮柱与弹头光
+//       (墙里的小弹不带, 照旧只有细尾迹); 开场的地面喷泉 / 金喷泉也由那边画 (大秀脚本直接调它的 ignite), 不再走 fx/fw_trails.js 的 fan / geyser 配方
 // v2.4 第二种大秀「和风·菊」的花型 (2026-11-29): 线型的 (巨菊 / 银柳 / 金椰束 / 金瀑布 / 银雨 / 金菊 / 小金菊) 每根彗星是一条面片带,
 //       爆裂时经专用钩子 onRibbons 交给 fx/fw_trails.js 画; 点状星的 (芯 / 红星带 / 双色牡丹) 出在星体池里。
 //       都放在 SHOW_RECIPES, 只有大秀 B 与调试接口用 —— 不进常规秀 / 终曲的轮换 (配方表 RECIPES 没动)
@@ -159,12 +161,13 @@ const NEW_WEIGHTS = [["palm", 30], ["curtain", 25], ["crown", 20], ["rain", 15],
 //   其余是点状星, 出在星体池里 (口径 / 尺寸 / 珠距与上面五种新花型同口径); splitEl = [上半球的颜色, 下半球的颜色]
 const SHOW_RECIPES = {
   // voice = n: 每 n 发只有一发出声 (出膛与爆裂各算各的, 见 voiced) —— 和风大秀的墙每秒二三十发, 每发都响会糊成一片; 不写 = 每发都响
-  kiku:   { name: "巨菊", ribbons: "kiku", col: "#FFF4EC", sound: "B", flash: 70 },
+  // tracer = true: 出膛后带升空亮柱 (fx/fw_ground.js) —— 一朵一朵的大弹才有 (用户 2026-11-30: 这场所有大弹都带); 芯与墙里的小弹不带
+  kiku:   { name: "巨菊", ribbons: "kiku", col: "#FFF4EC", sound: "B", flash: 70, tracer: true },
   yanagi: { name: "银柳", ribbons: "yanagi", col: "#FFF4EC", sound: "A", flash: 30, voice: 5 },
   brush:  { name: "金椰束", ribbons: "brush", col: "#FFE9C4", sound: "B", flash: 30, voice: 4 },
-  kamuro: { name: "金瀑布", ribbons: "kamuro", col: "#FFD9A0", sound: "B", flash: 30 },
+  kamuro: { name: "金瀑布", ribbons: "kamuro", col: "#FFD9A0", sound: "B", flash: 30, tracer: true },
   srain:  { name: "银雨", ribbons: "srain", col: "#F4F8FF", sound: "C", flash: 20, voice: 6 },
-  kikuG:  { name: "金菊", ribbons: "kikuG", col: "#FFE0A0", sound: "A", flash: 40 },
+  kikuG:  { name: "金菊", ribbons: "kikuG", col: "#FFE0A0", sound: "A", flash: 40, tracer: true },
   ring:   { name: "小金菊", ribbons: "ring", col: "#FFE9C4", sound: "C", flash: 30, voice: 2 },
   // 芯: 巨菊开口前 0.35 秒先开的小菊 (红 / 金) —— 一团密实的彩色点, 角半径约 5°, 约 0.3 秒就撑到九成 (实拍: 红球一出现就是全尺寸)
   pistil: { name: "芯", n: 320, sp: [88, 95], px: 9, cols: ["#FF3B30", "#FFB45A"], boost: 5.0, life: [0.9, 1.2], g: 6, drag: 7.5,
@@ -174,7 +177,7 @@ const SHOW_RECIPES = {
             trail: { sp: 2.4, life: 0.3, px: 6, eb: 1.2 }, sound: "C", flash: 20, voice: 5 },
   // 双色牡丹: 上红下蓝的点状星
   peony2: { name: "双色牡丹", n: 420, sp: [56, 64], px: 9, col: "#FFFFFF", splitEl: ["#FF3045", "#5AD8FF"], boost: 3.2, life: [1.7, 2.1], g: 9, drag: 2.9,   // 整朵都是彩色: 提亮过度红蓝会被冲成白, 比「牡丹」的 5.5 低一档
-            trail: { sp: 2.4, life: 0.28, px: 5, eb: 1.5 }, sound: "A", flash: 60 },
+            trail: { sp: 2.4, life: 0.28, px: 5, eb: 1.5 }, sound: "A", flash: 60, tracer: true },
   // 白闪排: 低空一排明灭的白点 (和风大秀的高潮; strobe: true = 一出生就是闪星, 走「闪星」那条分支)
   wflash: { name: "白闪排", strobe: true, n: 90, sp: [6, 12], px: [13, 17], col: "#FFFFFF", boost: 5.0, freq: [4, 9], duty: 0.45, life: [1.6, 2.6], g: 1.3, drag: 0.4,
             sound: "C", flash: 50, voice: 2 },
@@ -331,6 +334,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   let onCurtain = null;  // 七彩雨帘的钩子 (v2.3, fx/fw_curtain.js): 验收脚本会改写上面的 onBurst, 所以雨帘单独走这一个
   let onRibbons = null;  // 拖尾花型的钩子 (v2.4, fx/fw_trails.js): 线型花型爆裂时把炸点 / 口径 / 花型交过去 (同上, 单独走这一个)
   let onLaunch = null;    // 取证钩子: 每次出膛回调 { t, x, y, z, kind, recipe, aimed, show, T }
+  let onAscent = null;    // 升空亮柱的钩子 (v2.6, fx/fw_ground.js): 定向弹出膛时回调 { t, x, y, z, vx, vy, vz, T, recipe, tracer, show } (单独走这一个, 验收会改写上面的 onLaunch)
   let overflow = 0;       // 池子真满时覆写存活粒子的累计数（取证用, 正常为 0）
   let salutesQueued = 0;  // 已入列的地标礼花累计数（取证用: 每轮秀后排了几发）
   let regularOn = true;   // 设置「普通烟花」: 自动烟花 / F 点射 / 到顶礼花的总开关（在飞的弹照常烧完; 不影响大秀）
@@ -526,6 +530,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     shells.push(sh);
     // 升空声: 管口闷响 + 连续哨音。哨音响到炸点为止, 时长 = 实际升空时间（与壳体积分同口径）;
     // endDist = 炸点到听者的距离, 哨音收尾落在「炸点时刻 + 炸点声延迟」
+    // 升空亮柱 (v2.6): 飞行时长已知的弹 (定向 / 管口出膛) 把初速交给 fx/fw_ground.js —— 位置按同一个闭式解算, 亮柱的头与彗星头重合
+    if (aim) onAscent?.({ t: now, x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, T: asc, recipe, tracer: !!(recipe && recipeOf(recipe).tracer), show: !!show });
     if (audio && voiced("launch", recipe ? recipeOf(recipe) : null)) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist, gain: L.gain ?? 1 });
     onLaunch?.({ t: now, x: p.x, y: p.y, z: p.z, kind, recipe, aimed: !!aim, show: !!show, T: asc,
       vx: v.x, vy: v.y, vz: v.z, tid: aim?.tid ?? null });   // v2.5: 初速 (取证核对「沿管轴出膛」) 与管号
@@ -1035,6 +1041,10 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     get onRibbons() { return onRibbons; },
     set onRibbons(fn) { onRibbons = fn; },
     set onLaunch(fn) { onLaunch = fn; },
+    // v2.6 升空亮柱 (fx/fw_ground.js): 花型带 tracer 的定向弹出膛时回调
+    get onAscent() { return onAscent; },
+    set onAscent(fn) { onAscent = fn; },
+    tracerRecipes: Object.keys(SHOW_RECIPES).filter((k) => SHOW_RECIPES[k].tracer),   // 带升空亮柱的花型 (取证用)
     showRecipes: Object.keys(SHOW_RECIPES),            // 第二种大秀专用的花型 (取证用; 不在 recipes 里, 不进常规秀的轮换)
     // v2.2 大秀 (fx/fw_show.js): 直接出膛, 不走齐射队列; 不受「普通烟花」开关约束 —— 与普通烟花的互斥由大秀的状态机保证
     //   launchShow: 园外虚拟发射点 site { x, z, mz, kind, dx, dz } 打一发定向弹 (recipeId 必填)

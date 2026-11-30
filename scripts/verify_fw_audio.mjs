@@ -36,8 +36,15 @@ await page.waitForFunction(() => {
   return b && !b.disabled;
 }, { timeout: 60000 });
 await page.click("#enter-btn");
-await sleep(1200);
-await store("fireworkPeriod", 0); // 关自动秀, 逐项取证
+await store("fireworkPeriod", 0); // 一进园立刻关自动秀, 逐项取证。以前是先等 1.2 秒再关: 入园后 8s 首秀按页面时钟计, 资产加载慢时首轮会抢在这 1.2 秒里放出去,
+                                   // 那几发的爆裂声落进下面 A 段的测量窗 (2026-11-30 回归里实际发生: 升空 1 / 爆裂 3)。同 verify_fw_trails_jp / verify_fw_salute 的修法
+// 开测前等烟花两池空下来 (抢在关掉之前放出去的那几发要烧完; 声音日志在这之后才套上)
+await page.waitForFunction(() => {
+  const st = window.__game?.fireworks?.stats;
+  if (!st) return false;
+  const s = st();
+  return s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers === 0;
+}, null, { timeout: 40000 }).catch(() => {});
 
 // 音色库在入园后的空闲帧里切片生成
 await page.waitForFunction(() => (window.__game.audio.fw?.bank.progress ?? 0) >= 1, { timeout: 30000 });

@@ -300,10 +300,10 @@ await setS(page, "fireworkShowProgram", "classic");
 await page.waitForTimeout(350);
 const pT3 = await page.evaluate(() => window.__game.fwShows.prompt());
 const pT4 = await promptOf(page);
-check("A11 放完: 两处提示都回来 —— 点火台旁「点燃和风大秀 · 密度 50%」(固定这一场); 环廊上是放映中新选的曲目「点燃和风大秀 · 密度 50%」(改曲目只影响下一场), 改回经典后变「点燃烟花大秀 · 密度 50%」; 这一场按点火那一刻的设置放完 —— 出膛数 = 脚本表项数, 喷泉按 150% 出火星 (2944 ± 15)",
+check("A11 放完: 两处提示都回来 —— 点火台旁「点燃和风大秀 · 密度 50%」(固定这一场); 环廊上是放映中新选的曲目「点燃和风大秀 · 密度 50%」(改曲目只影响下一场), 改回经典后变「点燃烟花大秀 · 密度 50%」; 这一场按点火那一刻的设置放完 —— 出膛数 = 脚本表项数, 地面喷泉按 150% 出束 (3761 ± 20: 开场 8 个 3218 + 金喷泉 5 个 543, 束数 = 花型频率 × 包络的积分)",
   fin.atGate && fin.gate?.label === "点燃和风大秀 · 密度 50%" && pe.shown && pe.text === "点燃和风大秀 · 密度 50%" && pe.key === "F" && pe.keyShown &&
   pT?.label === "点燃和风大秀 · 密度 50%" && pT2.shown && pT2.text === "点燃和风大秀 · 密度 50%" &&
-  pT3?.label === "点燃烟花大秀 · 密度 50%" && pT4.shown && pT4.text === "点燃烟花大秀 · 密度 50%" && fin.launched === fin.plan && fin.plan > 1000 && Math.abs(fin.sparks - 2944) <= 15,
+  pT3?.label === "点燃烟花大秀 · 密度 50%" && pT4.shown && pT4.text === "点燃烟花大秀 · 密度 50%" && fin.launched === fin.plan && fin.plan > 1000 && Math.abs(fin.sparks - 3761) <= 20,
   JSON.stringify({ launched: fin.launched, plan: fin.plan, sparks: fin.sparks, pT2: pT2.text, pT4: pT4.text }));
 const span = (fin.run.last - fin.run.first) / 1000, total = (fin.run.end - fin.run.first) / 1000;
 check("B3 时长照视频: 第一项 (开场喷泉点火) 到最后一项 (收尾金喷泉点火) 约 70.3 秒 (70.0–70.6), 到回到 idle 约 71.6–76 秒; 收尾时条带池里的星体都已熄 (金瀑布的星体比烟花的星体池活得久)",
@@ -398,7 +398,7 @@ if (ONLY.has("C")) {
     const tb = (id, w) => sh.filter((c) => c.recipe === id && (w === undefined || c.wave === w)).map((c) => c.tb).sort((a, b) => a - b);
     const wall = sh.filter((c) => c.wave >= 6 && c.wave <= 9), silver = wall.filter((c) => c.recipe === "yanagi");
     const fans = em.filter((c) => c.emit.type === "fan"), geysers = em.filter((c) => c.emit.type === "geyser").map((c) => [c.t, +c.emit.x.toFixed(1), +c.emit.z.toFixed(1)]);
-    return { fans: fans.map((c) => [c.t, c.dur, c.rate]).sort(), fansWest: fans.filter((c) => c.emit.x < 0).length, fansEast: fans.filter((c) => c.emit.x > 0).length, fansUnique: new Set(fans.map((c) => c.emit.id)).size,
+    return { fanKinds: fans.slice().sort((a, b) => a.emit.x - b.emit.x).map((c) => c.kind).join(" "), fans: fans.map((c) => [c.t, c.dur, c.rate]).sort(), fansWest: fans.filter((c) => c.emit.x < 0).length, fansEast: fans.filter((c) => c.emit.x > 0).length, fansUnique: new Set(fans.map((c) => c.emit.id)).size,
       pistil1: tb("pistil", 1), kiku1: tb("kiku", 1), pistil2: tb("pistil", 2), kiku2: tb("kiku", 2), peony: tb("peony2"), color: tb("kikuG", 3), big: tb("kiku", 4), mid: tb("kikuG", 4), ramp: tb("yanagi", 5),
       brushRamp: tb("brush", 5).length, redRamp: tb("reds", 5).length, rainRamp: tb("srain", 5).length, rise: tb("kiku", 8), fin: tb("kiku", 9), wflash: tb("wflash"), kam: tb("kamuro"),
       geysers, lastEmitter: Math.max(...em.map((c) => c.t)), firstLaunch: Math.min(...sh.map((c) => c.t)), lastLaunch: Math.max(...P.map((c) => c.t)),
@@ -408,9 +408,9 @@ if (ONLY.has("C")) {
     function rad(d) { return (d * Math.PI) / 180; }
   });
   const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const fanRow = st90.fans.every((f, i) => f[0] === 0 && f[1] === 4 && f[2] === 70);
-  check("C6 结构与时刻照视频 (炸点时刻, 点火起算): 0 秒 8 个地面喷泉排成一行 (主路每侧 4 个) 喷 4 秒 → 5.4 芯 + 5.75 双朵巨菊 → 12.4 / 12.75 单朵 → 17.5 双色牡丹 + 金菊 → 20.0 最大的一朵 → 22.5 中号金菊 → 24 起势 (银柳 → 金椰束 8 → 红星带 5 → 银雨 5) → 24.5–63 墙 → 51.65 / 59 顶上双巨菊 → 白闪排 16 (同一根管两排不重复) → 63 金瀑布 ×9 → 69.5 / 70.3 收尾金喷泉; 第一发出膛在点火后 0.1–0.4 秒",
-    st90.fans.length === 8 && fanRow && st90.fansWest === 4 && st90.fansEast === 4 && st90.fansUnique === 8 &&
+  const fanRow = st90.fans.every((f, i) => f[0] === 0 && f[1] === 4 && (f[2] === 72 || f[2] === 150));
+  check("C6 结构与时刻照视频 (炸点时刻, 点火起算): 0 秒 8 个地面喷泉排成一行 (主路每侧 4 个, 自西向东橙扇金扇相间, 出束频率 72 / 150) 喷 4 秒 → 5.4 芯 + 5.75 双朵巨菊 → 12.4 / 12.75 单朵 → 17.5 双色牡丹 + 金菊 → 20.0 最大的一朵 → 22.5 中号金菊 → 24 起势 (银柳 → 金椰束 8 → 红星带 5 → 银雨 5) → 24.5–63 墙 → 51.65 / 59 顶上双巨菊 → 白闪排 16 (同一根管两排不重复) → 63 金瀑布 ×9 → 69.5 / 70.3 收尾金喷泉; 第一发出膛在点火后 0.1–0.4 秒",
+    st90.fans.length === 8 && fanRow && st90.fanKinds === "fanS fanG fanS fanG fanG fanS fanG fanS" && st90.fansWest === 4 && st90.fansEast === 4 && st90.fansUnique === 8 &&
     eq(st90.pistil1, [5.4, 5.4]) && eq(st90.kiku1, [5.75, 5.75]) && eq(st90.pistil2, [12.4]) && eq(st90.kiku2, [12.75]) && eq(st90.peony, [17.5]) && eq(st90.color, [17.5]) && eq(st90.big, [20]) && eq(st90.mid, [22.5]) &&
     eq(st90.ramp, [24]) && st90.brushRamp === 8 && st90.redRamp === 5 && st90.rainRamp === 5 && eq(st90.rise, [51.65, 51.65]) && eq(st90.fin, [59, 59]) && st90.wflash.length === 16 && st90.kam.length === 9 &&
     st90.kam[0] >= 63 && st90.kam[8] <= 63.13 && eq(st90.geysers.map((q) => q[0]), [13.7, 15, 16.6, 69.5, 70.3]) && st90.lastEmitter === 70.3 && st90.firstLaunch >= 0.09 && st90.firstLaunch <= 0.41 && st90.lastLaunch <= 70.3 &&
@@ -490,7 +490,7 @@ if (ONLY.has("D")) {
     `空场 avg ${idle.avg.toFixed(2)}ms (p95 ${idle.p95.toFixed(2)}, max ${idle.max.toFixed(1)})${noisy ? " —— 重测 3 次仍在抖, 本段结果不可信, 请稍后重跑" : ""}`);
   check("D3 4K@150% 整场, 密度 200% (最坏情况): 在飞弹数不超过亮头槽 (256), 条带池 / 星体池 / 余烬池都不溢出, 脚本表全部出手",
     trig && d.phase === "idle" && d.launched === d.planned && d.planned >= 1320 && d.planned <= 1390 && S.peak.shells <= d.headMax && S.peak.strands <= d.cap && S.over.tr === 0 && S.over.st === 0 && S.over.em === 0,
-    `峰值: 在飞弹 ${S.peak.shells} / 亮头槽 ${d.headMax}, 条带 ${S.peak.strands} (亮头 ${S.peak.burning}) / ${d.cap}, 星体 ${S.peak.stars}, 余烬 ${S.peak.embers}; 出膛 ${d.launched}/${d.planned}, 喷泉火星 ${d.sparks}; 溢出 条带 ${S.over.tr} 星体 ${S.over.st} 余烬 ${S.over.em}`);
+    `峰值: 在飞弹 ${S.peak.shells} / 亮头槽 ${d.headMax}, 条带 ${S.peak.strands} (亮头 ${S.peak.burning}) / ${d.cap}, 星体 ${S.peak.stars}, 余烬 ${S.peak.embers}; 出膛 ${d.launched}/${d.planned}, 喷泉出束 ${d.sparks}; 溢出 条带 ${S.over.tr} 星体 ${S.over.st} 余烬 ${S.over.em}`);
   const wall = S.dt.filter((v, i) => S.ts[i] >= 27.5 && S.ts[i] <= 62.5), w = fstat(wall), slowW = wall.filter((v) => v > 9).length;
   check("D4 墙的时段 (脚本 27.5–62.5 秒, 同屏四五万条线) 不掉帧: 帧间隔 avg ≤ 空场 + 0.25ms, 超过 9ms 的帧 ≤ 0.5%",
     !noisy && w.n > 4000 && w.avg <= idle.avg + 0.25 && slowW <= Math.max(4, 0.005 * w.n),

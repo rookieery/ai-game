@@ -1,9 +1,12 @@
 // 和风大秀「菊」(烟花 v2.4 第 2 期建; v2.5 / 2026-11-30 搬到园区门口): 第二种塔顶大秀 —— 照实拍 video/fire2.mp4 排的约 72 秒脚本秀。
+// v2.6 (2026-11-30) 开场重构: 地面喷泉与金喷泉改由 fx/fw_ground.js 画 —— 颗粒沿直线发散、任何时刻只有一段亮、到尽头就熄 (用户三轮定调, 规则见那边)。
+//   开场一排自西向东「橙扇 金扇 橙扇 金扇 金扇 橙扇 金扇 橙扇」大小相间, 高度是第一版的 2 倍 (约 7.2 米); 出束频率 / 喷口火光 / 地面照明 / 烟 / 收尾白闪
+//   都在那边按花型给, 这里只排「几点点着哪个、喷多久」。一朵一朵的大弹出膛时带升空亮柱 (fireworks.js 的花型带 tracer, 经 onAscent 交给那边)。
 // v2.5: 发射点从「园外的虚拟发射点」改成大门口的实体发射阵 (model/gate_launchers → gate_launchers.glb + 清单):
 //   主路两侧各一翼, 9 种发射器 90 根管, 每一发从看得见的管口沿管轴出膛, 升到最高点炸。固定场地, 不再随视线转。
 //   两个点火台: 大门里侧 (固定放这一场) + 缠魂塔环廊 (设置「大秀曲目」选它时)。站位 / 互斥状态机 / 提示在 fw_show_core.js。
 // 结构照视频 (时间从点火算起, 视频的 1.2 秒 = 0):
-//   0–5.4    开场: 8 个地面喷泉排成一行, 喷 4 秒
+//   0–5.4    开场: 8 个地面喷泉排成一行, 喷 4 秒 (停火星后约 1.5 秒烟散尽, 再撒一把白闪余烬)
 //   5.4      双朵巨菊 (芯先开 0.35 秒, 巨菊从同一点盖过它) → 12.4 单朵巨菊 + 地面金喷泉 → 17.5 双色牡丹 + 金菊
 //            → 20.0 最大的一朵巨菊 → 22.5 中号金菊
 //   24–27    起势: 银柳、金椰束、红星带、银雨一层层加进来
@@ -14,16 +17,17 @@
 //   墙 3–4.5 秒 → 35–80 米, 落在主路中段 (二道门与发射阵之间) 的上空。芯 = 与巨菊同速、早 0.35 秒从旁边的管出膛 (同高、同时长)。
 // 管的分工 (清单里的 role): 巨菊 / 芯 / 牡丹·金菊 / 小金菊 各有自己的管; 墙里每一发按「从大门看过去的方位」挑一根离目标方位最近的空管
 //   (同一根管两发之间至少隔 CD 秒, 看着是轮流点火), 方位按两头窄中间厚抽 → 墙还是中间密两边疏。金瀑布 / 白闪排成排: 按方位排好队一对一。
-// 密度: 设置「大秀密度」150% = 视频的密度 (50% 约 1/3, 200% 约 1.33 倍): 缩放墙的发弹频率与喷泉的出弹频率; 一朵一朵的大弹不随密度变。
-//   150% 一场 1037 项 (1024 发 + 13 个发射器)。地面喷泉的口径按「在 70 米外看是设计大小」给 (按 200 米给的话摆在 22 米处整屏都是它)。
-// 声音: 沿用三种爆裂音色; 墙的发弹频率高, 花型带 voice 字段的每 n 发只响一发 (fireworks.js)
+// 密度: 设置「大秀密度」150% = 视频的密度 (50% 约 1/3, 200% 约 1.33 倍): 缩放墙的发弹频率与地面喷泉的出束频率; 一朵一朵的大弹不随密度变。
+//   150% 一场 1037 项 (1024 发 + 13 个发射器)。地面喷泉按真实尺寸给 (米), 不走「口径」。
+// 声音: 沿用三种爆裂音色; 墙的发弹频率高, 花型带 voice 字段的每 n 发只响一发 (fireworks.js)。地面喷泉这版没有自己的声音 (参考视频静音)
 import { createShowRunner, rand } from "./fw_show_core.js";
-import { REF_D } from "./fw_trails.js";
+import { GROUND_RECIPES } from "./fw_ground.js";
 
 const G = 7.5;             // 与 fireworks.js 的 SHELL_G 一致
 const VIEW = { x: 0, z: 140 };   // 「从大门看过去的方位」的基点 (大门里侧主路正中); 只用来给墙排疏密
 const CONSOLE_R = 2.4;     // 大门口点火台: 离它这么近出提示、能按 F
-const GROUND_D = 70;       // 地面喷泉 / 金喷泉的口径: 按「在这么远看是设计大小」给
+// 开场 8 个地面喷泉 (清单 fan1_W … fan4_E) 自西向东的花型: 橙扇 (小) 与金扇 (大) 相间 —— 对称, 靠主路的两个是金扇
+const OPEN_ROW = ["fanS", "fanG", "fanS", "fanG", "fanG", "fanS", "fanG", "fanS"];
 const MIX = 0.5;           // 这一发的音量倍率 (出膛声与爆裂声共用): 音效引擎按距离衰减、近处 +6dB 封顶 (参考距离 80m)。以前在塔顶听, 发射点在 165m 外;
                            // 现在站在点火台旁管子只有十几米、炸点 60–130m, 按 1 放比塔顶那场响约 11dB、限幅器被压满 (峰值 -0.57dBFS) → 收 6dB
 // 各角色的飞行时长范围 (秒) → 炸高 = 管口高 + g·T²/2
@@ -63,11 +67,12 @@ const burstAz = (t, T) => {   // 从这根管飞 T 秒的炸点, 在大门看来
 };
 
 // site = 门口花火阵的清单 (model/gate_launchers/colliders_gate_launchers.json, main.js 并进 park.gate); 不传就从 park.gate 取
-export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera, getState, hud, site: siteIn }) {
+export function createFireworkShowJp({ fireworks, fwTrails, fwGround, player, park, camera, getState, hud, site: siteIn }) {
   const site = siteIn ?? park?.gate ?? null;
   const noop = { update() {}, prompt: () => null, trigger: () => false, applySettings() {}, at: () => false, state: { phase: "idle" },
     preview: () => ({ plan: [], counts: [], emitterCues: 0, layout: {} }) };
   if (!site?.tubes?.length || !site?.consoles?.length) return noop;   // 没建起来 (清单没加载到): 门口没有花火阵, 这一场点不了
+  if (!fwGround) return noop;                                          // 地面烟花件没建起来: 开场的喷泉点不了, 这一场不放
   let density = 1.5;   // 设置「大秀密度」: 这一场 150% = 视频的密度
   const gateConsole = site.consoles.find((c) => c.id === "gate") ?? site.consoles[0];
   const atGate = () => getState() === "walk" && Math.abs(player.pos.y - (gateConsole.y ?? 0)) < 1.5 && Math.hypot(player.pos.x - gateConsole.x, player.pos.z - gateConsole.z) <= CONSOLE_R;
@@ -83,9 +88,10 @@ export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera
     t.baz = burstAz(t, (TR[t.role][0] + TR[t.role][1]) / 2);
     (byRole[t.role] ??= []).push(t);
   }
-  let warned = false;    // 出膛失败只提示一次
-  const emitters = [];   // 点着了的地面发射器 { id, type, t0 (点火时刻), dur, k, x, y, z, acc, n }
-  st.sparks = 0;         // 这一场喷泉出了多少颗火星 (取证用)
+  let warned = false;    // 出膛 / 点火失败只提示一次
+  // 点着了的地面发射器 { id, type, kind, t0 (大秀时钟的点火时刻), dur, rate, k, x, z, h }: h = fx/fw_ground.js 的句柄 (出束 / 火光 / 烟都在那边按它自己的时钟走)
+  const emitters = [];
+  st.sparks = 0;         // 这一场地面喷泉出了多少束火星 (取证用; 每束 = 几颗粒子)
   st.emitters = emitters;
 
   function applySettings(s) {
@@ -123,7 +129,8 @@ export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera
     if (!L.length) return null;
     return L[(Math.round((i * (L.length - 1)) / Math.max(1, m - 1)) + shift) % L.length];
   };
-  const emit = (plan, t0, id, dur, rate, wave) => plan.push({ t: +t0.toFixed(3), tb: +t0.toFixed(3), emit: site.emitters.find((e) => e.id === id) ?? null, dur, rate, wave });
+  // 地面发射器的脚本项: kind = fx/fw_ground.js 的花型 (fanG 金扇 / fanS 橙扇 / geyser 金喷泉); rate = 那边的出束频率 (150% 密度, 每秒几束)
+  const emit = (plan, t0, id, kind, dur, wave) => plan.push({ t: +t0.toFixed(3), tb: +t0.toFixed(3), emit: site.emitters.find((e) => e.id === id) ?? null, kind, dur, rate: GROUND_RECIPES[kind].rate, wave });
 
   function buildPlan(view, st) {
     const plan = [];
@@ -132,8 +139,9 @@ export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera
     if (st === core.state) emitters.length = 0;   // 真点火: 清掉上一场的发射器 (preview 排在草稿上, 不碰)
     st.sparks = 0;
     st.layout = { site: "gate", k, tubes: tubes.length, fans: 8 };
-    // ---- 0 开场: 8 个地面喷泉排成一行 (主路每侧 4 个), 喷 4 秒 ----
-    for (const e of site.emitters) if (e.type === "fan") emit(plan, 0, e.id, 4.0, 70, SEG.open);
+    // ---- 0 开场: 8 个地面喷泉排成一行 (主路每侧 4 个), 喷 4 秒; 自西向东按 OPEN_ROW 大小相间 ----
+    const fans = site.emitters.filter((e) => e.type === "fan").slice().sort((a, b) => a.x - b.x);
+    fans.forEach((e, i) => emit(plan, 0, e.id, OPEN_ROW[i % OPEN_ROW.length], 4.0, SEG.open));
     // ---- 1 双朵巨菊: 芯先开 0.35 秒 (同速、早 0.35 秒从旁边的管出膛), 巨菊从同一点盖过它 ----
     const pair = (tbPistil, tbKiku, wave) => {
       for (const side of [-1, 1]) {
@@ -151,9 +159,9 @@ export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera
       const tp = pickSide("pistil", -1, 12.4 - T);
       if (tk) plan.push(launch(12.75, tk, T, "kiku", SEG.single));
       if (tk && tp) plan.push(launch(12.4, tp, T, "pistil", SEG.single, G * T / Math.sin(tp.tilt))); }
-    emit(plan, 13.7, "geyser1_E", 1.3, 110, SEG.single);
-    emit(plan, 15.0, "geyser2_W", 1.3, 110, SEG.single);
-    emit(plan, 16.6, "geyser3_E", 1.0, 110, SEG.single);
+    emit(plan, 13.7, "geyser1_E", "geyser", 1.3, SEG.single);
+    emit(plan, 15.0, "geyser2_W", "geyser", 1.3, SEG.single);
+    emit(plan, 16.6, "geyser3_E", "geyser", 1.0, SEG.single);
     // ---- 3 双色牡丹 (西) + 金菊 (东) ----
     for (const [id, side] of [["peony2", -1], ["kikuG", 1]]) {
       const t = pickSide("peony", side, 17.5 - TR.peony[1]);
@@ -208,17 +216,23 @@ export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera
       if (t) plan.push(launch(63.0 + (i % 2) * 0.12, t, rand(TR.kamuro), "kamuro", SEG.kamuro));
     }
     // ---- 11 收尾: 地面金喷泉 ----
-    emit(plan, 69.5, "geyser2_W", 1.5, 110, SEG.close);
-    emit(plan, 70.3, "geyser1_E", 1.3, 110, SEG.close);
+    emit(plan, 69.5, "geyser2_W", "geyser", 1.5, SEG.close);
+    emit(plan, 70.3, "geyser1_E", "geyser", 1.3, SEG.close);
     st.counts = JP_SEGMENTS.map((_, i) => plan.filter((c) => c.wave === i && !c.emit).length);
     st.emitterCues = plan.filter((c) => c.emit).length;
     return plan.sort((a, b) => a.t - b.t);
   }
 
-  // 脚本表的一项到手: 发射器 = 点火 (记下位置, 之后每帧在 tick 里出火星); 其余 = 从这一根管出膛
+  // 脚本表的一项到手: 地面发射器 = 交给 fx/fw_ground.js 点着 (记下句柄; 出束 / 火光 / 烟都在那边走); 其余 = 从这一根管出膛
   function fire(c) {
     if (c.emit) {
-      emitters.push({ id: c.emit.id, type: c.emit.type, t0: st.t, dur: c.dur, rate: c.rate, k: GROUND_D / REF_D, x: c.emit.x, y: 0, z: c.emit.z, acc: 0, n: 0 });
+      const k = st.layout?.k ?? 1;   // 密度用点火那一刻的值
+      const h = fwGround.ignite({ id: c.emit.id, type: c.emit.type, kind: c.kind, x: c.emit.x, z: c.emit.z, dur: c.dur, k });
+      if (!h) {
+        if (!warned) { warned = true; console.warn(`[fwShowJp] 这个地面发射器点不着 (后面的不再提示): ${c.emit.id} 花型 ${c.kind}`); }
+        return false;
+      }
+      emitters.push({ id: c.emit.id, type: c.emit.type, kind: c.kind, t0: st.t, dur: c.dur, rate: c.rate, k, x: c.emit.x, z: c.emit.z, h });
       return true;
     }
     const t = tubes.find((q) => q.id === c.tube);
@@ -230,23 +244,17 @@ export function createFireworkShowJp({ fireworks, fwTrails, player, park, camera
     return ok;
   }
 
-  // 放映中每帧: 点着的地面发射器按频率出火星 (直接交给 fw_trails, 不是弹)。密度用点火那一刻的 (st.layout.k)
-  function tick(dt, t) {
-    if (!fwTrails) return;
-    const k = st.layout?.k ?? density / 1.5;
-    for (const em of emitters) {
-      if (t < em.t0 || t >= em.t0 + em.dur) continue;
-      em.acc += em.rate * k * dt;
-      for (let n = Math.min(12, Math.floor(em.acc)); n > 0; n--) {
-        em.acc -= 1;
-        fwTrails.spawn({ id: em.type, x: em.x, y: em.y, z: em.z, k: em.k });
-        em.n++; st.sparks++;
-      }
-    }
+  // 放映中每帧: 把各地面发射器已出的束数加起来 (取证用; 出束本身在 fx/fw_ground.js 里按它自己的时钟走, 密度倍率点火时已经交给它)
+  function tick() {
+    let n = 0;
+    for (const em of emitters) n += em.h.n;
+    st.sparks = n;
   }
-  // 脚本放完之后还有发射器在喷 → 先不进收尾; 收尾还要等条带池里的星体都熄了 (金瀑布的星体比烟花的星体池活得久)
+  // 脚本放完之后还有发射器在喷 → 先不进收尾; 收尾还要等条带池与地面件里的粒子都熄了 (金瀑布的星体比烟花的星体池活得久)
   function holding() { return emitters.some((em) => st.t < em.t0 + em.dur); }
-  function spentExtra() { return !fwTrails || fwTrails.stats().burning === 0; }
+  function spentExtra() {
+    return (!fwTrails || fwTrails.stats().burning === 0) && (!fwGround || fwGround.stats().burning === 0);
+  }
 
   const label = () => `点燃和风大秀 · 密度 ${Math.round(density * 100)}%`;
   return {

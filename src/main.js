@@ -20,6 +20,7 @@ import { createFireworkShowJp } from "./fx/fw_show_jp.js";
 import { SHOW_PROGRAMS, SHOW_PROGRAM_KEY, SHOW_PROGRAM_DEFAULT } from "./fx/fw_programs.js";
 import { createFireworkCurtain } from "./fx/fw_curtain.js";
 import { createFireworkTrails } from "./fx/fw_trails.js";
+import { createFireworkGround } from "./fx/fw_ground.js";
 import { createWisps } from "./fx/wisps.js";
 import { createWind } from "./fx/wind.js";
 import { createHUD } from "./ui/hud.js";
@@ -44,6 +45,10 @@ fireworks.onCurtain = fwCurtain.spawn;
 // 拖尾花型 (v2.4, 第二种大秀「和风·菊」): 巨菊 / 银柳 / 金瀑布这些线型花型, 每根彗星一条面片带; 接在烟花的专用钩子上 (同上)
 const fwTrails = createFireworkTrails(scene, { camera, renderer });
 fireworks.onRibbons = fwTrails.spawn;
+// 地面烟花件 (v2.6, 2026-11-30 和风大秀「开场」重构): 开场的金扇 / 橙扇、中段与收尾的金喷泉 (大秀脚本直接调 ignite)、大弹的升空亮柱与弹头光。
+// 亮柱接在烟花的专用钩子 onAscent 上 (定向弹出膛时)。地面点光在这里 (启动时) 建好: 运行时加灯会让所有受光材质重编译
+const fwGround = createFireworkGround(scene, { camera, renderer });
+fireworks.onAscent = fwGround.ascent;
 const wisps = createWisps(scene);
 
 // ---------- 游戏状态 ----------
@@ -113,6 +118,7 @@ function applyAllSettings() {
   fireworks.applySettings(settings.values);
   fwCurtain.applySettings(settings.values); // 「烟花烟雾」= 七彩雨帘的烟量; 枝头与亮线跟着「烟花亮度」
   fwTrails.applySettings(settings.values);  // 拖尾花型跟着「烟花亮度」
+  fwGround.applySettings(settings.values); // 地面烟花件: 亮划 / 火光 / 地面照明跟着「烟花亮度」, 烟跟着「烟花烟雾」
   fwShows.applySettings(settings.values); // 塔顶大秀的密度 (大秀在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
@@ -138,8 +144,8 @@ const manager = createLoadingManager({
   onLoad: () => { assetsLoaded = true; tryReady(); },
 });
 
-// 七彩雨帘 / 拖尾花型排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂 (出生数据当帧上传)
-const updates = [world, mist, fireworks, fwCurtain, fwTrails, wisps];
+// 七彩雨帘 / 拖尾花型 / 地面烟花件排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂与出膛 (出生数据当帧上传)
+const updates = [world, mist, fireworks, fwCurtain, fwTrails, fwGround, wisps];
 
 async function boot() {
   // 碰撞与玩法锚点
@@ -278,7 +284,7 @@ async function boot() {
   for (const p of SHOW_PROGRAMS) {
     const create = SHOW_FACTORIES[p.id];
     if (!create) continue;
-    fwShows.byId[p.id] = create({ fireworks, fwTrails, player, park, camera, hud, getState: () => game.state });
+    fwShows.byId[p.id] = create({ fireworks, fwTrails, fwGround, player, park, camera, hud, getState: () => game.state });
   }
   fwShow = fwShows.byId.classic ?? null;
   fwShowJp = fwShows.byId.kiku ?? null;
@@ -504,6 +510,7 @@ window.__game = {
   get fwShows() { return fwShows; },     // v2.4 大秀分发器 (按设置「大秀曲目」转给选中的那一场)
   get fwCurtain() { return fwCurtain; },
   get fwTrails() { return fwTrails; },
+  get fwGround() { return fwGround; },      // v2.6 地面烟花件 (开场的扇形喷泉 / 金喷泉 / 升空亮柱)
   get camera() { return camera; },
   renderer,
   scene,

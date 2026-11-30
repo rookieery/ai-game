@@ -46,12 +46,17 @@ async function openPage(ctxOpts, hideHud) {
     await pg.evaluate(() => document.getElementById("enter-btn").click());
     await pg.waitForFunction(() => window.__game && window.__game.state === "walk", { timeout: 8000 });
   });
-  await pg.waitForTimeout(1500);
   await pg.evaluate((hideHud) => {
     if (hideHud) { const st = document.createElement("style"); st.textContent = "#hud, #hud *{visibility:hidden !important}"; document.head.appendChild(st); }
-    window.__settings.store.set("fireworkPeriod", 0);   // 关自动秀与到顶礼花, 逐项取证
-    window.__settings.store.set("fireworkSalute", false);
+    window.__settings.store.set("fireworkPeriod", 0);   // 一进园立刻关自动秀与到顶礼花, 逐项取证。以前是先等 1.5 秒再关: 入园后 8s 首秀按页面时钟计,
+    window.__settings.store.set("fireworkSalute", false);   // 资产加载慢时首轮会抢在这 1.5 秒里放出去 —— 2026-12-01 回归里就有一发七彩雨帘这样放了出来, A2 数到的在场枝条翻倍
   }, !!hideHud);
+  // 开测前等烟花两池空下来 (抢在关掉之前放出去的那几发要烧完, 池子空了它们的枝条 / 余烬才不干扰后面的计数与像素采样)
+  await pg.waitForFunction(() => {
+    const s = window.__game.fireworks.stats();
+    return s.pending === 0 && s.shells === 0 && s.alive === 0 && s.embers === 0;
+  }, null, { timeout: 40000 }).catch(() => {});
+  await pg.waitForTimeout(600);   // 界面过场
   return pg;
 }
 // 环廊东侧 (离塔轴 4.6m) 朝东看

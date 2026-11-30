@@ -5,9 +5,9 @@
 //   B 轨迹         把时钟定格到指定年龄, 在按「初速 + 重力 + 线性阻尼」解析解算出来的星体位置上做像素采样 (「有 − 无」逐像素求差):
 //                  亮处就在解析解的位置上; 按无阻尼算的位置是暗的 (证明确实按阻尼 + 重力画)
 //   C 亮区跟着燃料走 每一点的亮度只看「星体走过多久」: 巨菊 2.6 秒时头身后比根部亮得多, 3.6 秒时根部熄灭; 金瀑布只亮头身后一段 (走过的路暗下去);
-//                  地面喷泉的火星从喷口上方一段才开始亮 (不会从喷口一直亮到头)
+//                  (地面喷泉 2026-11-30 起搬去了 fx/fw_ground.js, 那边的规则与验收是 verify_fw_open.mjs)
 //   D 池与帧率     4K@150% 墙的规模 (约 2.4 万条在场) 池不溢出; 条带开 / 关的帧间隔; fw_trails.update 自身的 CPU 耗时; 放完后池复位
-//   E 截图         4K@150%: 巨菊的一生 / 双朵 / 墙 / 金瀑布 / 地面喷泉 / 点状星
+//   E 截图         4K@150%: 巨菊的一生 / 双朵 / 墙 / 金瀑布 / 点状星
 //   F 亮度设置     跟着「烟花亮度」
 // 用法: GAME_URL=http://127.0.0.1:8767 node scripts/verify_fw_trails_jp.mjs [输出目录]   (需 dev 服务器在跑)
 //       ONLY=A,B,C 单段重跑 (E 依附于 D 的页面)。帧率那几项对机器上别的负载敏感: 空场帧间隔自己就在抖时会报「测量环境」不可信, 稍后重跑
@@ -368,31 +368,7 @@ if (ONLY.has("C")) {
     [1.5, 5.5].every((a) => km[a].head.length >= 3 && km[a].mid.length >= 3) && med(km[1.5].head) >= 35 && med(km[1.5].mid) >= 15 &&
       med(km[5.5].mid) < 15 && Math.min(...km[5.5].mid) < 5 && med(km[5.5].head) >= 30,
     `1.5s 头身后 ${km[1.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[1.5].mid.map((d) => d.toFixed(0)).join(" ")} | 4s (参考) 头身后 ${km[4].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[4].mid.map((d) => d.toFixed(0)).join(" ")} | 5.5s 头身后 ${km[5.5].head.map((d) => d.toFixed(0)).join(" ")} / 中段 ${km[5.5].mid.map((d) => d.toFixed(0)).join(" ")}`);
-  // 地面喷泉: 每颗火星只亮头身后约半秒的一段, 喷口那一段不画 —— 喷口上是暗的, 头身后的那一截亮。
-  // 喷口摆在正前方 60 米、与眼睛齐高 (悬在空中), 口径仍按 200 米给 (画面上比实放大约 3.3 倍): 任何一颗火星的条带下端离喷口都至少 12 像素,
-  // 5×5 采样窗里只可能出现「不该画的东西」。原来摆在 200 米外的地面上 (视线是俯角 11.75°): 朝镜头飞的低仰角火星相对视线爬得慢, 条带下端离喷口
-  // 只有 2–3 像素, 会合法地把采样窗压亮 —— 实测 60 次抽样里 9 次点亮 (2026-11-29 第 2 期回归时抽到一次, 喷口 159); 换成这个摆法 100 次里 0 次。
-  // 出生时刻在 1.15 秒里等距铺开 (必有一颗年龄恰好为 0): 「刚出生的火星被画出来」这种 bug 才必然从喷口画起 (出生时刻随机时 12 次里只抓到 8 次)。
-  // 变异测试 (shots/fw_show2/tools/dbg_fan_c5.mjs): 不剔除刚出生的火星 → 12/12 抓到; 条带从起点画起 → 12/12 抓到; 正确代码 → 100 次里 0 次误报
-  await reset(page);
-  const fanSpawn = (g, at, t0) => { const q = at(60, 0, 0); for (let i = 0; i < 170; i++) g.fwTrails.spawn({ id: "fan", x: q.x, y: q.y, z: q.z, k: 200 / 140, t: t0 - (i / 170) * 1.15 }); };
-  const fs = await spawnAt(page, fanSpawn);
-  await freeze(page, 0);
-  const nozzle = await page.evaluate(() => window.__proj([window.__at(60, 0, 0).x, window.__at(60, 0, 0).y, window.__at(60, 0, 0).z]));
-  const fpts = (await samples(page, (await page.evaluate(() => window.__game.fwTrails.strands(window.__t0).filter((q) => q.age >= 0.95 && q.age <= 1.25).map((q) => q.i))), 0,
-    (q, s1, posAt, proj) => [{ nm: "stroke", p: proj(posAt(Math.max(s1 - 0.25, 0.12), q)) }])).concat([{ i: -1, nm: "nozzle", p: nozzle }]);
-  const fpair = await pair(page);
-  if (process.env.DBG) {   // 排错: 把「有 / 无」两张原图存下来
-    const { writeFileSync } = await import("node:fs");
-    writeFileSync(`${outDir}/dbg_fan_on.png`, Buffer.from(fpair[0], "base64"));
-    writeFileSync(`${outDir}/dbg_fan_off.png`, Buffer.from(fpair[1], "base64"));
-    console.log(`      [dbg] 喷口屏幕坐标 ${nozzle.map((v) => v.toFixed(1)).join(",")}; 原图存为 ${outDir}/dbg_fan_on.png / dbg_fan_off.png`);
-  }
-  const fm = await measure(page, fpair, fpts);
-  const stroke = vals(fm.filter((q) => q.nm === "stroke")), noz = fm.filter((q) => q.nm === "nozzle");
-  check("C5 地面喷泉: 喷口上是暗的 (喷口那一段路径不画, < 10); 每颗火星只亮头身后约半秒的一截 (0.95–1.25 秒的火星: 中位 ≥ 45) —— 不会从喷口一直亮到头 (用户 2026-11-29)",
-    fs.n === 170 && noz.length === 1 && noz[0].d < 10 && stroke.length >= 20 && med(stroke) >= 45,
-    `喷口 ${noz.map((q) => q.d.toFixed(1)).join("")} (「无」那张这里 ${noz.map((q) => q.off.toFixed(0)).join("")}) | 火星头身后 ${stroke.length} 个采样点, 中位 ${med(stroke).toFixed(0)}, 最小 ${Math.min(...stroke).toFixed(0)}`);
+  // (地面喷泉的那一项 C5 —— 「喷口上是暗的、每颗火星只亮头身后一段」—— 2026-11-30 随花型搬去了 verify_fw_open.mjs 的 B5)
   await reset(page);
 }
 
@@ -479,13 +455,11 @@ if (ONLY.has("D") || ONLY.has("E")) {
     await waitAge(2.5); await shot("kamuro_2.5");
     await waitAge(6.5); await shot("kamuro_6.5");
     await reset(p4);
-    await spawnReal((g, at, t0) => { for (let i = 0; i < 8; i++) { const q = at(200, -11.75, (i - 3.5) * 5.5); for (let k = 0; k < 250; k++) g.fwTrails.spawn({ id: "fan", x: q.x, y: q.y, z: q.z, k: 200 / 140, t: t0 - Math.random() * 1.15 }); } });
-    await shot("fans");
     await reset(p4);
     await spawnReal(at5(null), { ids: ["pistil", "reds", "peony2", "kikuG", "ring"], d: 250, el: 8.5, x0: -24, dx: 12 });
     await waitAge(0.9); await shot("points_0.9");
     await waitAge(1.8); await shot("points_1.8");
-    check("E 截图已出 (4K@150%, 辉光 0, 按真实时间等): 巨菊的一生 ×5 / 双朵 / 墙 / 金瀑布 ×2 / 地面喷泉 / 点状星 ×2", true, outDir);
+    check("E 截图已出 (4K@150%, 辉光 0, 按真实时间等): 巨菊的一生 ×5 / 双朵 / 墙 / 金瀑布 ×2 / 点状星 ×2", true, outDir);
   }
   await p4.context().close();
 }
