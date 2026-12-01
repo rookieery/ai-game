@@ -61,20 +61,25 @@ await page.evaluate(() => {
       return orig(...args);
     };
   }
+  // 烟花 v2.8 (园内发射架从管口沿管轴出膛): 爆裂声的声像改成按「炸点自己的位置」验 (同 A2 对升空声的做法) —— 记下每次爆裂的坐标
+  window.__bursts = [];
+  window.__game.fireworks.onBurst = (e) => { window.__bursts.push({ x: e.x, y: e.y, z: e.z, kind: e.kind }); };
 });
 const log = () => page.evaluate(() => window.__fwLog);
-const clearLog = () => page.evaluate(() => { window.__fwLog = []; });
+const clearLog = () => page.evaluate(() => { window.__fwLog = []; window.__bursts = []; });
 const standAt = (x, z, tx, tz) => page.evaluate(([x, z, tx, tz]) => {
   window.__game.player.teleport(x, z);
   window.__game.player.setView(Math.atan2(-(tx - x), -(tz - z)), 0.25);
 }, [x, z, tx, tz]);
 // 画面几何 → 期望的声学参数 (与 fireworks.js acoustics 同口径)
 const expect = (lid) => page.evaluate((lid) => {
-  const L = window.__game.fireworks.getLaunchers()[lid];
+  const fw = window.__game.fireworks, L = fw.getLaunchers()[lid];
   const cam = window.__game.camera;
   const e = cam.matrixWorld.elements;
   const right = { x: e[0], y: e[1], z: e[2] };
-  const tube = { x: L.x, y: L.mz, z: L.z };
+  // 烟花 v2.8: 园内发射架从管口出膛 —— 升空声的位置是下一发那根管的管口 (多管的轮换, 所以要在发射前问 nextTube)
+  const nt = fw.nextTube ? fw.nextTube(lid) : null;
+  const tube = nt ? { x: nt.muzzle[0], y: nt.muzzle[1], z: nt.muzzle[2] } : { x: L.x, y: L.mz, z: L.z };
   const d = Math.hypot(tube.x - cam.position.x, tube.y - cam.position.y, tube.z - cam.position.z);
   const pan = 0.85 * ((tube.x - cam.position.x) * right.x + (tube.z - cam.position.z) * right.z + (tube.y - cam.position.y) * right.y) / d;
   return { kind: L.kind, tubeDist: d, tubePan: pan, cam: { x: cam.position.x, y: cam.position.y, z: cam.position.z } };
@@ -107,9 +112,18 @@ const ascExp = 3.5;
 check("A3 哨音时长 = 实际升空时间(默认炸点高度 55m ≈ 3.3-3.7s), 炸点距离不小于管口距离",
   !!lc.ascent && lc.ascent > 3.3 && lc.ascent < 3.7 && lc.endDist >= lc.dist - 0.5,
   `ascent ${lc.ascent?.toFixed(3)}s  endDist ${lc.endDist?.toFixed(1)}m`);
-check("A4 爆裂声在升空后 ascent 秒触发 (±0.12s), 声像同侧",
-  !!bc.t && near(bc.t - lc.t, lc.ascent, 0.12) && bc.pan > 0.35 && bc.kind === "C",
-  `Δt=${(bc.t - lc.t).toFixed(3)}s  burst pan ${bc.pan?.toFixed(3)}  dist ${bc.dist?.toFixed(1)}m`);
+// 烟花 v2.8 起常规弹沿管轴飞出: L6 的炸点离座心 20–23 米 (朝园心), 从这台相机 (园心朝 +x 看) 量, 爆裂声的自然声像是约 0.28–0.36 ——
+// 旧判据「> 0.35」卡在自然范围中间 (2026-12-01 回归咬线 0.292)。改成与 A2 同一口径: 距离 / 声像 = 「炸点自己的位置 + 相机几何」;「同侧」只要求明显为正
+const bu = await page.evaluate(() => {
+  const b = window.__bursts?.[0];
+  if (!b) return null;
+  const cam = window.__game.camera, e = cam.matrixWorld.elements, right = { x: e[0], y: e[1], z: e[2] };
+  const dx = b.x - cam.position.x, dy = b.y - cam.position.y, dz = b.z - cam.position.z, d = Math.hypot(dx, dy, dz);
+  return { dist: d, pan: 0.85 * (dx * right.x + dz * right.z + dy * right.y) / d };
+});
+check("A4 爆裂声在升空后 ascent 秒触发 (±0.12s), 距离 / 声像与炸点自己的位置一致, 且与升空声同侧 (pan > 0.2)",
+  !!bc.t && near(bc.t - lc.t, lc.ascent, 0.12) && !!bu && near(bc.dist, bu.dist, 0.3) && near(bc.pan, bu.pan, 0.02) && bc.pan > 0.2 && bc.kind === "C",
+  `Δt=${(bc.t - lc.t).toFixed(3)}s  burst pan ${bc.pan?.toFixed(3)} (按炸点位置算是 ${bu?.pan.toFixed(3)})  dist ${bc.dist?.toFixed(1)}m (按炸点位置算是 ${bu?.dist.toFixed(1)}m)`);
 const crackDt = crackC.map((e) => e.t - bc.t);
 // 判据按大火星自己的运动范围来 (fireworks.js burstCrossette / splitStar), 不卡声像的绝对下限:
 //   时间: 每颗飞 splitAt = 0.8–1.2s 才分裂, 但按墙钟量会有不到一帧的偏差 —— 大火星在爆裂那一帧出生 (壳体循环在前), 同一帧的星体循环里

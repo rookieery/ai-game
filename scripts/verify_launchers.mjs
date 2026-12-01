@@ -7,7 +7,8 @@
 //   B 游戏内                   载入 / 可见性 (你的设置下本体近黑占比、主路 25m 亮像素占比; 默认设置不过曝) / 识别色 (每种型号的花型色在画面里的像素数) /
 //                             开膛 (115 根管沿管轴打进去了) / 碰撞 (真实按键: 门口 13 条 + 园内 7 条走线都进不去; 园内的碰撞圆 = 离地 2m 内零件的最大伸出) /
 //                             管口朝向与导演登记的三处炸点一致 / 性能 (发射器网格的 draw call 与三角面) / 不影响别的
-// 用法: GAME_URL=http://127.0.0.1:8765 node scripts/verify_launchers.mjs [输出目录]      ONLY=A,B 单段, 全跑约 3 分钟
+//   C 园内的弹道 (烟花 v2.8)   常规弹 / F 点射从管口严格沿管轴出膛 (出膛点 / 轴向 / 多管轮换 / 炸点高度与漂移) / 地标礼花从管口出膛、落点不变 / 弹道不穿园区物体
+// 用法: GAME_URL=http://127.0.0.1:8765 node scripts/verify_launchers.mjs [输出目录]      ONLY=A,B,C 单段, 全跑约 5 分钟
 // 变异 (验证判据真的咬得住; 都不改仓库里的文件, 只用 page.route 拦下 dev 服务器吐出的那一份):
 //   MUT=oldmanifest  清单的门口部分换成 v2.5 的 (git show 39490c3:…): 地面喷泉没有碰撞 → 门口走线进得去
 //   MUT=oldglb       把发射器 glb 换成门口 v2.5 的 (合并网格叫 GL_*): 门口本体近黑 82–99%、识别色 0、开膛 0, 园内 7 座不见
@@ -22,7 +23,7 @@ import path from "node:path";
 
 const outDir = process.argv[2] ?? "shots/launchers";
 const BASE_URL = process.env.GAME_URL ?? "http://127.0.0.1:8765";
-const ONLY = new Set((process.env.ONLY ?? "A,B").split(","));
+const ONLY = new Set((process.env.ONLY ?? "A,B,C").split(","));
 const MUT = process.env.MUT ?? "";
 mkdirSync(outDir, { recursive: true });
 
@@ -310,6 +311,33 @@ async function rig(pg) {
         });
         return fp;
       },
+      clear(tubes) {    // v2.8: 每根管的常规弹弹道 (标称: 设置「地面炸点高度」55m, 只受重力) 沿抛物线分 60 段打射线 —— 不该穿过任何园区物体 (发射器自己的网格、
+        if (!T) return { error: "no three" };   // 透明件 / 特效不算; 候选网格按包围球预筛, 不然每条射线都要遍历全园 150 万个面)
+        const rc = new T.Raycaster(), G = 7.5, v0y = Math.sqrt(2 * G * 55.42), asc = (v0y - 2.5) / G, cand = [];
+        g.scene.updateMatrixWorld(true);
+        g.scene.traverse((o) => {
+          if (!o.isMesh || /^LK_/.test(o.name) || o.isInstancedMesh || o.isSkinnedMesh || o.isBatchedMesh) return;
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          if (ms.some((mm) => !mm || mm.transparent || mm.isShaderMaterial || mm.opacity < 1 || mm.side === T.BackSide)) return;
+          const bs = o.geometry.boundingSphere ?? (o.geometry.computeBoundingSphere(), o.geometry.boundingSphere);
+          cand.push([o, bs.center.clone().applyMatrix4(o.matrixWorld), bs.radius]);
+        });
+        const res = [];
+        for (const t of tubes) {
+          const a = new T.Vector3(...t.axis), sp = v0y / a.y, v = a.multiplyScalar(sp), p0 = new T.Vector3(...t.muzzle), q = (tt) => new T.Vector3(p0.x + v.x * tt, p0.y + v.y * tt - 0.5 * G * tt * tt, p0.z + v.z * tt);
+          let hit = null;
+          for (let i = 0; i < 60 && !hit; i++) {
+            const A = q(asc * i / 60), Bq = q(asc * (i + 1) / 60), d = Bq.clone().sub(A), len = d.length();
+            rc.set(A, d.multiplyScalar(1 / len));
+            rc.far = len + 0.6;
+            const near = cand.filter(([, c, r]) => c.distanceTo(A) - r < len + 0.6).map((c) => c[0]);
+            const h = rc.intersectObjects(near, false)[0];
+            if (h) hit = { d: +Math.hypot(h.point.x - p0.x, h.point.z - p0.z).toFixed(1), y: +h.point.y.toFixed(1), name: h.object.name };
+          }
+          if (hit) res.push([t.id, hit]);
+        }
+        return { hits: res, meshes: cand.length, n: tubes.length };
+      },
       bore(tubes) {     // 每根管: 从管口外 0.6m 沿管轴往里打, 先碰到的必须是膛 (深色内壁 / 膛里的弹 = LK_Velvet), 不是管壁或盖子
         if (!T) return { error: "no three" };
         const rc = new T.Raycaster(), meshes = []; g.scene.updateMatrixWorld(true);
@@ -584,6 +612,106 @@ if (ONLY.has("B")) {
   // B6 不影响别的
   const pv = await page.evaluate(() => { const r = window.__game.fwShowJp.preview({ center: 0, pitch: 0 }), P = r.plan; return { cues: P.length, emitNull: P.filter((c) => c.emit === null).length, emit: P.filter((c) => c.emit).length, shells: P.length - P.filter((c) => c.emit).length }; });
   check("B6 不影响别的: 和风大秀按新清单排得出 1037 项 (1024 发 + 13 个地面发射器), 没有找不到的发射器; 清单灯并进来后全园 10 盏", pv.cues === 1037 && pv.emitNull === 0 && pv.emit === 13 && b0.parkLights === 10, J(pv) + ` 灯 ${b0.parkLights}`);
+  await page.context().close();
+}
+// ---------------------------------------------------------------------------------------------- C -- 园内 7 座的弹道 (烟花 v2.8, 2026-12-01)
+if (ONLY.has("C")) {
+  // 管口出膛的口径 (fx/fireworks.js launchFrom): 出膛点 = 管口 (不抖); 初速 = 管轴 × (v0y / axis.y), v0y = sqrt(2g(h + 0.42)), h = 55 × (1 ± 8%);
+  // v.y 降到 V_BURST = 2.5 即爆 → 升空 3.51 s (h = 55 时), 炸点高出管口 h, 水平漂移 = v0y × 升空时长 / tan(仰角): 74° → 29.0 m / 78° → 21.5 m / 80° → 17.8 m (各 ±16%)
+  const NOM = { 74: 28.98, 78: 21.47, 80: 17.81 };
+  const page = await openPage({ ...USER, fireworkSalute: true });
+  await rig(page);
+  await page.evaluate(() => { window.__L = []; window.__B = []; const fw = window.__game.fireworks; fw.onLaunch = (e) => window.__L.push({ ...e }); fw.onBurst = (e) => window.__B.push({ ...e }); });
+  const drain = () => page.waitForFunction(() => { const s = window.__game.fireworks.stats(); return s.pending === 0 && s.shells === 0; }, null, { timeout: 20000 });
+  const LX = await page.evaluate(() => window.__game.fireworks.getLaunchers());
+  // C1 常规弹 / F 点射 (同一个入口): 逐座连打 (管数 + 2) 发
+  const c1 = [];
+  for (let lid = 0; lid < LX.length; lid++) {
+    await drain();
+    const n = LX[lid].tubes?.length ?? 0;                                   // 清单缺了 launchers → 退回兜底表 (没有管): 记一条就跳过
+    if (!n) { c1.push({ id: LX[lid]?.id ?? lid, n: 0, bad: ["这座没有管"], wp: 0, wa: 0, dh: [], drift: [] }); continue; }
+    const r = await page.evaluate(async ([lid, n]) => {
+      window.__L = []; window.__B = [];
+      const fw = window.__game.fireworks, wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      for (let k = 0; k < n + 2; k++) { fw.fire(lid); await wait(660); }   // 装填 0.6s
+      await wait(4300);                                                    // 最后一发出膛 0.02s + 升空 3.5s 后炸
+      return { L: window.__L, B: window.__B };
+    }, [lid, n]);
+    const L = LX[lid], idx = Object.fromEntries(L.tubes.map((t, i) => [t.id, i])), row = { id: L.id, n, bad: [] };
+    if (r.L.length !== n + 2) row.bad.push(`出膛 ${r.L.length}/${n + 2}`);
+    let wp = 0, wa = 0;
+    r.L.forEach((e, i) => {
+      const t = L.tubes[idx[e.tid]];
+      if (!t) { row.bad.push(`${e.tid} 不是这座的管`); return; }
+      if (e.aimed || e.kind !== L.kind) row.bad.push(`${e.tid} 定向=${e.aimed} 型号 ${e.kind}`);
+      wp = Math.max(wp, Math.hypot(e.x - t.muzzle[0], e.y - t.muzzle[1], e.z - t.muzzle[2]));
+      wa = Math.max(wa, deg(Math.acos(Math.min(1, (e.vx * t.axis[0] + e.vy * t.axis[1] + e.vz * t.axis[2]) / (Math.hypot(e.vx, e.vy, e.vz) * Math.hypot(...t.axis))))));
+      if (i && idx[r.L[i - 1].tid] !== undefined && idx[e.tid] !== (idx[r.L[i - 1].tid] + 1) % n) row.bad.push(`轮换错位 ${r.L[i - 1].tid} → ${e.tid}`);
+    });
+    if (new Set(r.L.slice(0, n).map((e) => e.tid)).size !== n) row.bad.push("一轮没用遍所有管");
+    const bursts = r.B.filter((b) => !b.aimed);                            // 这一批的常规弹都是这一座的 (上一批已放空)
+    if (bursts.length !== n + 2) row.bad.push(`爆裂 ${bursts.length}/${n + 2}`);
+    const rng = (f) => (bursts.length ? [Math.min(...bursts.map(f)), Math.max(...bursts.map(f))].map((v) => +v.toFixed(1)) : []);
+    row.dh = rng((b) => b.y - L.mz); row.drift = rng((b) => Math.hypot(b.x - L.x, b.z - L.z));
+    for (const b of bursts) {
+      const rx = b.x - L.x, rz = b.z - L.z, along = rx * L.dx + rz * L.dz, lat = Math.abs(rx * L.dz - rz * L.dx), dh = b.y - L.mz, k = along / NOM[L.elev];
+      if (b.kind !== L.kind) row.bad.push(`炸点型号 ${b.kind}`);
+      if (dh < 55 * 0.92 - 0.6 || dh > 55 * 1.08 + 0.6) row.bad.push(`炸点高出管口 ${dh.toFixed(1)} m`);
+      if (lat > 0.8) row.bad.push(`炸点偏离管口方向 ${lat.toFixed(2)} m`);   // 多管的管口各离座心连线 ≤ 0.52 m
+      if (k < 0.8 || k > 1.2) row.bad.push(`水平漂移 ${along.toFixed(1)} m = 标称的 ${k.toFixed(2)} 倍`);
+    }
+    row.wp = wp; row.wa = wa;
+    c1.push(row);
+  }
+  console.log(`      园内常规弹: ${c1.map((q) => `${q.id} ${q.n} 管 出膛点偏差 ${q.wp.toExponential(1)} m 夹角 ${q.wa.toExponential(1)}° 高出管口 ${q.dh} m 离座心 ${q.drift} m`).join(" | ")}`);
+  check("C1 园内 7 座的常规弹 / F 点射从管口严格沿管轴出膛: 逐座连打 (管数 + 2) 发 —— 出膛点 = 管口 (≤ 1 mm)、初速与管轴夹角 ≤ 0.01°、多管的按顺序轮换且一轮用遍所有管、炸点高出管口 55 m (±8% + 0.6) 并落在管口指的方向上 (偏离 ≤ 0.8 m)、水平漂移 = 标称的 0.8–1.2 倍",
+    c1.length === 7 && c1.every((q) => !q.bad.length && q.wp <= 1e-3 && q.wa <= 0.01), c1.filter((q) => q.bad.length || q.wp > 1e-3 || q.wa > 0.01).map((q) => `${q.id}: ${q.bad.join("; ")} 偏差 ${q.wp.toExponential(1)} m 夹角 ${q.wa.toExponential(1)}°`).join(" | ") || "7 座全对");
+  // C2 地标礼花 (定向弹道不变, 出膛点挪到管口): 三处各打一发, 「地标炸点高度」0 / +40 / −20 各一轮
+  const c2 = [];
+  for (const dy of [0, 40, -20]) {
+    await page.evaluate((dy) => window.__settings.store.set("fireworkSaluteHeight", dy), dy);
+    for (const aid of ["tower", "wheel", "coaster"]) {
+      await drain();
+      const r = await page.evaluate(async (aid) => {
+        window.__L = []; window.__B = [];
+        const fw = window.__game.fireworks, f = fw.saluteFlight(aid), a = fw.getAnchors().find((q) => q.id === aid), L = a ? fw.getLaunchers()[a.lid] : null;   // 清单缺了 launchers 时导演登记不上 L7 → a / L 可能没有
+        const tube = L ? fw.nextTube(a.lid) : null;
+        const ok = f ? fw.salute(aid) : false;
+        await new Promise((res) => setTimeout(res, ((f?.T ?? 1) + 0.7) * 1000));
+        return { ok, f, ax: a?.x, az: a?.z, L: L ? { id: L.id, x: L.x, z: L.z, dx: L.dx, dz: L.dz } : null, tube, Lch: window.__L, B: window.__B.filter((b) => b.aimed && b.aid === aid) };
+      }, aid);
+      const e = r.Lch[0], b = r.B[0], t = r.tube, row = { dy, lid: r.L?.id ?? null, bad: [] };
+      if (!r.ok || !e || !b || !t) { row.bad.push(`入列=${r.ok} 出膛 ${!!e} 爆裂 ${!!b} 管 ${!!t}`); c2.push(row); continue; }
+      row.pos = +Math.hypot(e.x - t.muzzle[0], e.y - t.muzzle[1], e.z - t.muzzle[2]).toExponential(1);
+      // 初速方向与管轴: 方位差与仰角差 (0 / +40 m 时 ≤ 8°; −20 m 时弹道很平, 沙盒里给用户看过: 22–29°)。
+      // 方位差的自然上限: 落点的横向散布 ±1 m 是相对「管口 → 炸点」量的 (fireworks.js launchFrom 的 aim 分支), 管口自己还离座心连线 eLat
+      //   (5 管排架最外侧 0.52 m) → 最多偏 atan((1 + eLat) / 管口到炸点的水平距离)。第一版按座心算成 atan(1.05 / D): 5 管的座是 2.9°,
+      //   而自然上限是 3.9° —— 2026-12-01 的回归里 L2 恰好轮到最外侧那根管、又抽到 0.8 m 的散布 (3.33°) 就咬线了
+      const mx = t.muzzle[0] - r.L.x, mz = t.muzzle[2] - r.L.z, eLat = Math.abs(mx * r.L.dz - mz * r.L.dx);
+      const Da = Math.max(1, Math.hypot(r.ax - r.L.x, r.az - r.L.z) - (mx * r.L.dx + mz * r.L.dz)), azV = Math.atan2(e.vx, e.vz), azT = Math.atan2(t.axis[0], t.axis[2]);
+      row.azOff = +Math.abs(Math.atan2(Math.sin(azV - azT), Math.cos(azV - azT)) * 180 / Math.PI).toFixed(2);
+      row.azMax = +(Math.atan((1 + eLat) / Da) * 180 / Math.PI + 0.2).toFixed(2);
+      row.elDev = +((Math.atan2(e.vy, Math.hypot(e.vx, e.vz)) - Math.asin(t.axis[1])) * 180 / Math.PI).toFixed(1);
+      row.lat = +Math.hypot(b.x - r.f.x, b.z - r.f.z).toFixed(2); row.dyH = +(b.y - r.f.y).toFixed(2);
+      if (row.pos > 1e-3) row.bad.push(`出膛点离管口 ${row.pos} m`);
+      if (e.tid !== t.id) row.bad.push(`管号 ${e.tid} ≠ 下一发 ${t.id}`);
+      if (row.azOff > row.azMax) row.bad.push(`初速方位偏 ${row.azOff}° > ${row.azMax}°`);
+      if (Math.abs(row.elDev) > (dy === -20 ? 30 : 8)) row.bad.push(`初速仰角与管轴差 ${row.elDev}°`);
+      if (row.lat > 1.1 || Math.abs(row.dyH) > 0.02 * r.f.y + 0.05) row.bad.push(`落点变了: 水平 ${row.lat} m 高 ${row.dyH} m`);
+      c2.push(row);
+    }
+  }
+  console.log(`      礼花初速与管轴的差 (方位 / 仰角): ${c2.map((q) => `${q.lid}@${q.dy > 0 ? "+" : ""}${q.dy}m ${q.azOff ?? "-"}°/${q.elDev ?? "-"}°`).join("  ")}`);
+  check("C2 地标礼花从管口出膛、弹道不变: 塔顶 ← L2 / 摩天轮顶 ← L1 / 过山车顶 ← L7 各打一发 (炸点高度 0 / +40 / −20 各一轮, 共 9 发) —— 出膛点 = 下一发那根管的管口 (≤ 1 mm), 落点与 saluteFlight 一致 (水平 ≤ 1.1m / 高度 ≤ 2%), 初速方位在管轴的散布角内, 仰角与管轴的差 ≤ 8° (−20 m 时 ≤ 30°)",
+    c2.length === 9 && c2.every((q) => !q.bad.length), c2.filter((q) => q.bad.length).map((q) => `${q.lid}@${q.dy}: ${q.bad.join("; ")}`).join(" | ") || "9 发全对");
+  // C3 弹道不穿园区物体: 25 根管的标称弹道 (到炸点为止) 沿抛物线打射线
+  const clr = await page.evaluate(() => window.__vl.clear(window.__game.fireworks.getLaunchers().flatMap((l) => l.tubes ?? [])));
+  check("C3 园内 25 根管的弹道净空: 标称弹道 (炸点高 55m, 从管口到炸点) 沿抛物线分 60 段打射线, 不穿过任何园区物体 (树 / 灯杆 / 灯串 / 过山车 / 塔 / 摩天轮 …; 发射器自己的网格不算)",
+    !clr.error && clr.n === 25 && clr.hits.length === 0, clr.error ?? `${clr.n} 根管 / ${clr.meshes} 个候选网格; 穿过的: ${J(clr.hits)}`);
+  // C3b 射线自检 (不然 C3 可能是空过的): 一条故意穿过缠魂塔的假弹道 —— 塔东 27.5 m、高 2 m 起步, 朝西仰 53°, 0.97 s 后到塔身边 (x = 24, 高 26.5 m)
+  const ctl = await page.evaluate(() => window.__vl.clear([{ id: "ctl", muzzle: [45, 2, -30.5], axis: [-0.6, 0.8, 0], r: 0.1 }]));
+  check("C3b 射线自检: 一条故意横穿缠魂塔的假弹道会被同一套射线抓到 (塔身 x ≤ 24 处, 高 20–35 m)", !ctl.error && ctl.hits.length === 1 && +ctl.hits[0][1].d >= 20 && +ctl.hits[0][1].d <= 27 && ctl.hits[0][1].y >= 20 && ctl.hits[0][1].y <= 35,
+    ctl.error ?? `抓到 ${ctl.hits.length} 处: ${J(ctl.hits)}`);
   await page.context().close();
 }
 check("全程无控制台报错 / 页面异常", errors.length === 0, errors.slice(0, 3).join(" | "));

@@ -196,8 +196,12 @@ if (ONLY.has("A")) {
   let m0 = (await ev()).length;
   await page.keyboard.press("KeyF");
   const eF = await waitForEv((r) => !r.aimed, 8000, m0);
-  check("A6b 按 F 从 L7 打出常规弹 (垂柳, 非定向, 朝炸点方向漂移 ≤16m)", !!eF && eF.kind === "B" && distTo(eF, l7.x, l7.z) <= 16,
-    eF ? `${eF.kind} 炸于 (${eF.x.toFixed(1)}, ${eF.y.toFixed(1)}, ${eF.z.toFixed(1)}), 离 L7 ${distTo(eF, l7.x, l7.z).toFixed(1)}m` : "未爆");
+  // 烟花 v2.8: 常规弹严格沿管轴出膛 —— 炸点落在管口指的方向上 (L7 的管指着过山车顶炸点), 沿管口方向 = 标称漂移 17.8 m (仰角 80°) 的 0.8–1.2 倍
+  const off = (e, l) => { const rx = e.x - l.x, rz = e.z - l.z; return { along: rx * l.dx + rz * l.dz, lat: Math.abs(rx * l.dz - rz * l.dx) }; };
+  const fF = eF ? off(eF, l7) : null;
+  check("A6b 按 F 从 L7 打出常规弹 (垂柳, 非定向): 沿管轴飞出 —— 炸点在管口指的方向上 (偏离 ≤ 0.5 m), 沿管口方向 14–21 m (标称 17.8 m 的 0.8–1.2 倍), 高出管口 55 m (±8% + 0.6)",
+    !!eF && eF.kind === "B" && fF.lat <= 0.5 && fF.along >= 14.2 && fF.along <= 21.4 && Math.abs(eF.y - (l7.mz + 55)) <= 55 * 0.08 + 0.6,
+    eF ? `${eF.kind} 炸于 (${eF.x.toFixed(1)}, ${eF.y.toFixed(1)}, ${eF.z.toFixed(1)}), 离 L7 ${distTo(eF, l7.x, l7.z).toFixed(1)}m (沿管口方向 ${fF.along.toFixed(1)}, 偏离 ${fF.lat.toFixed(2)}), 高出管口 ${(eF.y - l7.mz).toFixed(1)}` : "未爆");
   // 地面常规弹不变: L1 (牡丹) F 点射仍是竖直上升、55m 附近炸
   await drain();
   await page.evaluate(() => { const p = window.__game.player; p.teleport(23.3, 23.3); p.setView(0, 0.8); });
@@ -205,12 +209,15 @@ if (ONLY.has("A")) {
   m0 = (await ev()).length;
   await page.keyboard.press("KeyF");
   const eG = await waitForEv((r) => !r.aimed, 8000, m0);
-  // 炸点标称 = 管口高 (L1 mz 1.63) + 设置高度 55: 常规弹的 v0y 是按「管口以上的升高」反解的 (fireworks.js launchShell),
-  // 每发再叠 ±8% 自然变化, 所以实际炸点落在 52.1..61.0 m。旧写法按 55.42 ± 4.6 判, 高端的约 11% 发数会假失败
-  // (2026-11-26 复现: 4 发里 2 发落在 60.1 / 60.5)。窗口改成覆盖整个设计范围: 标称 56.63 ± (8% + 0.6 m 余量)
-  const hOk = eG && eG.kind === "A" && Math.abs(eG.y - (1.63 + 55)) <= 55 * 0.08 + 0.6 && distTo(eG, 22, 22) <= 15.5;
-  check("A7 地面常规弹不变: L1 牡丹仍在 55m (±8%) 附近炸、朝园心漂移", !!hOk,
-    eG ? `${eG.kind} 炸于 y=${eG.y.toFixed(1)}m, 离 L1 ${distTo(eG, 22, 22).toFixed(1)}m` : "未爆");
+  // 炸点标称 = 管口高 + 设置高度 55: 常规弹的 v0y 是按「管口以上的升高」反解的 (fireworks.js launchFrom), 每发再叠 ±8% 自然变化
+  // → 窗口覆盖整个设计范围: 55 ± (8% + 0.6 m 余量) (旧写法按 55.42 ± 4.6 判, 高端的约 11% 发数会假失败, 2026-11-26 复现)。
+  // 烟花 v2.8 起沿管口方向飞出 (L1 的管指着摩天轮顶炸点): 沿管口方向 = 标称漂移 29.0 m (仰角 74°) 的 0.8–1.2 倍, 5 根管的管口各离座心连线 ≤ 0.52 m (偏离 ≤ 0.8);
+  // 之前是竖直上升 + 朝园心漂 7–14 m
+  const l1 = L.find((l) => l.id === "L1");
+  const fG = eG ? off(eG, l1) : null;
+  const hOk = eG && eG.kind === "A" && Math.abs(eG.y - (l1.mz + 55)) <= 55 * 0.08 + 0.6 && fG.lat <= 0.8 && fG.along >= 23.2 && fG.along <= 34.8;
+  check("A7 地面常规弹: L1 牡丹仍在高出管口 55m (±8%) 附近炸, 沿管口方向 (朝摩天轮顶炸点) 飞出 —— 沿管口方向 23–35 m (标称 29.0 m 的 0.8–1.2 倍), 偏离 ≤ 0.8 m", !!hOk,
+    eG ? `${eG.kind} 炸于 y=${eG.y.toFixed(1)}m (高出管口 ${(eG.y - l1.mz).toFixed(1)}), 离 L1 ${distTo(eG, 22, 22).toFixed(1)}m (沿管口方向 ${fG.along.toFixed(1)}, 偏离 ${fG.lat.toFixed(2)})` : "未爆");
   await drain();
   await page.evaluate(() => { // 新垂柳塔外观: 玩家视角近景
     const p = window.__game.player;

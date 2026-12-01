@@ -1,4 +1,7 @@
 // 烟花系统 v2: 三型发射器 × 全弹道可见 × 6 站布点（+ 过山车顶旁第 7 座垂柳塔）+ 自动秀编排 + F 点射 + 地标礼花
+// v2.8 园内发射架从管口出膛 (2026-12-01, 发射器资产合一): 清单里每座带 tubes (管口 / 管轴), 常规弹与 F 点射严格沿管轴出膛 ——
+//       竖直初速不变 (v.y 降到 V_BURST 即爆 → 升空时长与相对管口的炸点高度同以前), 水平分量 = v0y / tan(仰角); 多管的每次轮换一根;
+//       地标礼花保留定向弹道 (落点不变), 只把出膛点挪到管口。园外虚拟发射点 (fx/fw_show.js) 与兜底表没有管, 仍从发射点正中出膛
 // v2.6 地面烟花件 (2026-11-30, 和风大秀「开场」重构): 带 tracer 的花型出膛时经专用钩子 onAscent 把初速交给 fx/fw_ground.js —— 那边画升空亮柱与弹头光
 //       (墙里的小弹不带, 照旧只有细尾迹); 开场的地面喷泉 / 金喷泉也由那边画 (大秀脚本直接调它的 ignite), 不再走 fx/fw_trails.js 的 fan / geyser 配方
 // v2.4 第二种大秀「和风·菊」的花型 (2026-11-29): 线型的 (巨菊 / 银柳 / 金椰束 / 金瀑布 / 银雨 / 金菊 / 小金菊) 每根彗星是一条面片带,
@@ -319,6 +322,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
 
   let launchers = FALLBACK;
   let cdUntil = new Float64Array(FALLBACK.length).fill(-1);   // 各发射架的装填截止时刻（随 setLaunchers 重建）
+  const tubeCursor = {};   // v2.8: 园内每座发射架下一发从哪根管出 (多管的轮换); 键 = 发射架 id
   const shells = [];    // 升空壳体 { p, v, kind, color, head, acc, T?, p0?, aid? }; T>0 = 定向弹
   const pending = [];   // 齐射队列 { at, lid, aim? }; aim = 定向弹的炸点 { x, y, z, T, aid }
   let period = 30;      // 自动秀间隔（秒, 0 = 关闭）
@@ -449,13 +453,24 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   }
 
   // ---------- 发射 ----------
-  // aim 省略 = 常规弹（竖直上升 + 朝园心漂移, v.y 降到 V_BURST 即爆）
+  // aim 省略 = 常规弹: 园内发射架 (L 带 tubes, v2.8) 从管口严格沿管轴出膛, v.y 降到 V_BURST 即爆;
+  //              园外虚拟发射点 / 兜底表 (没有管) 仍是竖直上升 + 朝发射方向漂移
   // aim = { x, y, z, T } = 定向弹（地标礼花）: 飞满 T 秒恰好落在 (x, y, z)
   // aim = { tube: true, v: [vx, vy, vz], T, tid } = 管口出膛（门口花火阵的实体发射管, 见 launchTube）: L 带 ax/ay/az 管轴
   // 发射架的弹: recipeId 省略 = 发射架自己的型号（F 点射 / 地标礼花 / 常规秀里没抽到新花型的弹）; 给了 = 用新花型炸开
   function launchShell(lid, aim, recipeId) {
     const L = launchers[lid];
     if (L) launchFrom(L, aim, recipeId, false);
+  }
+
+  // 园内发射架的这一发从哪根管出 (v2.8): 清单里每座带 tubes [{ id, muzzle, axis, r }], 多管的每次轮换一根;
+  // 园外虚拟发射点 (fx/fw_show.js) 与兜底表没有 tubes → null (仍从发射点正中出膛)
+  function nextTube(L) {
+    const n = L?.tubes?.length;
+    if (!n) return null;
+    const k = tubeCursor[L.id] ?? 0;
+    tubeCursor[L.id] = (k + 1) % n;
+    return L.tubes[k];
   }
 
   // 发一发: L = 发射架表里的一项, 或大秀的园外虚拟发射点 (fx/fw_show.js; 没有模型, 只用它的位置);
@@ -471,11 +486,17 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     const v0y = Math.sqrt(2 * SHELL_G * (h + 0.42));
     // 管口出膛 (v2.5, 门口花火阵的实体发射管): 初速沿管轴, 管口不抖、炸点不散布 —— 弹看得见是从哪根管里出来的
     const tube = !!aim?.tube;
-    // 管口点火: 迸火花 + 光脉冲（升空声在壳体入列后触发, 需要用到初速算升空时长）。管口出膛的火花顺着管轴喷
-    const jr = tube ? 0 : 0.12;
-    _tp.set(L.x + (Math.random() - 0.5) * 2 * jr, L.mz, L.z + (Math.random() - 0.5) * 2 * jr);
+    // 园内发射架 (v2.8): 从自己的一根管的管口出膛 —— 常规弹严格沿管轴 (下面 mt 分支); 地标礼花保留定向弹道, 只是把出膛点挪到管口
+    // (aim 分支按 p = 管口反解初速)。门口的管由 launchTube 直接给定 (aim.tube), 不走这里
+    const mt = tube ? null : nextTube(L);
+    const along = tube || !!mt;                                     // 管口点火: 火花顺着管轴喷
+    const kx = mt ? mt.axis[0] : L.ax, ky = mt ? mt.axis[1] : L.ay, kz = mt ? mt.axis[2] : L.az;   // 管轴
+    const jr = along ? 0 : 0.12;
+    if (mt) _tp.set(mt.muzzle[0], mt.muzzle[1], mt.muzzle[2]);
+    else _tp.set(L.x + (Math.random() - 0.5) * 2 * jr, L.mz, L.z + (Math.random() - 0.5) * 2 * jr);
+    // 管口点火: 迸火花 + 光脉冲（升空声在壳体入列后触发, 需要用到初速算升空时长）
     for (let k = 0; k < 10; k++) {
-      if (tube) _v.set(L.ax * 3 + (Math.random() - 0.5) * 2.4, L.ay * 3 + 0.8 + Math.random() * 2, L.az * 3 + (Math.random() - 0.5) * 2.4);
+      if (along) _v.set(kx * 3 + (Math.random() - 0.5) * 2.4, ky * 3 + 0.8 + Math.random() * 2, kz * 3 + (Math.random() - 0.5) * 2.4);
       else _v.set((Math.random() - 0.5) * 3.4, 0.8 + Math.random() * 2.2, (Math.random() - 0.5) * 3.4);
       spawn(_tp, _v, _c.set(COL_TRAIL), 0.22 + Math.random() * 0.22, 1.5 + Math.random() * 0.5);
     }
@@ -505,8 +526,16 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       v = q.sub(p).divideScalar(T);
       v.y += 0.5 * SHELL_G * T;
       asc = T;
+    } else if (mt) {
+      // 园内发射架的常规弹 (v2.8): 严格沿管轴出膛。竖直初速同上 —— v.y 降到 V_BURST 即爆, 升空时长与相对管口的炸点高度都和以前一样;
+      // 水平分量 = v0y / tan(仰角): 炸点离管口 v0y × 升空时长 / tan(仰角) 米 (仰角 74° / 78° / 80° → 约 29 / 22 / 18 m), 落在管口指的方向上
+      const sp = v0y / mt.axis[1];
+      v = new THREE.Vector3(mt.axis[0] * sp, v0y, mt.axis[2] * sp);
+      asc = (v0y - V_BURST) / SHELL_G;
+      _bp.copy(_tp).addScaledVector(v, asc);
+      _bp.y = _tp.y + v0y * asc - 0.5 * SHELL_G * asc * asc;
     } else {
-      // 壳体: 沿发射方向漂移 + 少量横向散布
+      // 壳体: 沿发射方向漂移 + 少量横向散布 (园外虚拟发射点 / 没带管的兜底表)
       const hs = 2.0 + Math.random() * 2.0;
       const px = -L.dz, pz = L.dx; // 横向单位向量
       v = new THREE.Vector3(
@@ -534,7 +563,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     if (aim) onAscent?.({ t: now, x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, T: asc, recipe, tracer: !!(recipe && recipeOf(recipe).tracer), show: !!show });
     if (audio && voiced("launch", recipe ? recipeOf(recipe) : null)) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist, gain: L.gain ?? 1 });
     onLaunch?.({ t: now, x: p.x, y: p.y, z: p.z, kind, recipe, aimed: !!aim, show: !!show, T: asc,
-      vx: v.x, vy: v.y, vz: v.z, tid: aim?.tid ?? null });   // v2.5: 初速 (取证核对「沿管轴出膛」) 与管号
+      vx: v.x, vy: v.y, vz: v.z, tid: aim?.tid ?? mt?.id ?? null });   // v2.5: 初速 (取证核对「沿管轴出膛」) 与管号 (v2.8: 园内的管也带)
   }
 
   // 白热爆闪帧: 数颗超大短命白粒子, 爆裂瞬间的"裂"感
@@ -835,6 +864,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     if (Array.isArray(list) && list.length) {
       launchers = list;
       cdUntil = new Float64Array(list.length).fill(-1);   // 装填冷却随发射架数量重建（原为按兜底 6 座定长, 加站会写不进）
+      for (const k in tubeCursor) delete tubeCursor[k];   // v2.8: 每座从第一根管起轮换
     }
   }
 
@@ -1070,6 +1100,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
       launchFrom(L, null, recipeId, true);
       return true;
     },
+    nextTube: (lid) => launchers[lid]?.tubes?.[tubeCursor[launchers[lid].id] ?? 0] ?? null,   // v2.8 取证: 这座发射架下一发从哪根管出 (没有管 = null)
     headMax: HEAD_MAX,
     // v2.1: 「普通烟花」总开关与大秀互斥
     get regularOn() { return regularOn; },
