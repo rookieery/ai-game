@@ -130,6 +130,9 @@ export function createFireworkShowJp({ fireworks, fwTrails, fwGround, player, pa
     return L[(Math.round((i * (L.length - 1)) / Math.max(1, m - 1)) + shift) % L.length];
   };
   // 地面发射器的脚本项: kind = fx/fw_ground.js 的花型 (fanG 金扇 / fanS 橙扇 / geyser 金喷泉); rate = 那边的出束频率 (150% 密度, 每秒几束)
+  // 金喷泉的编号 (烟花 v2.7, 2026-12-01): 清单里原来 geyser2_W 实际在东翼 (6.2, 128)、geyser3_E 在西翼 (−6.2, 116) —— 摆位表混了负坐标又被镜像。
+  // 造型重做时编号改成与所在那一侧一致 (geyser2_E / geyser3_W), 这里的三个脚本项跟着改名; 哪一侧、第几秒都没变
+  // (geyser1_E / geyser3_W 的位置各挪了不到 1 米, 离孔雀屏架远一点)。
   const emit = (plan, t0, id, kind, dur, wave) => plan.push({ t: +t0.toFixed(3), tb: +t0.toFixed(3), emit: site.emitters.find((e) => e.id === id) ?? null, kind, dur, rate: GROUND_RECIPES[kind].rate, wave });
 
   function buildPlan(view, st) {
@@ -160,8 +163,8 @@ export function createFireworkShowJp({ fireworks, fwTrails, fwGround, player, pa
       if (tk) plan.push(launch(12.75, tk, T, "kiku", SEG.single));
       if (tk && tp) plan.push(launch(12.4, tp, T, "pistil", SEG.single, G * T / Math.sin(tp.tilt))); }
     emit(plan, 13.7, "geyser1_E", "geyser", 1.3, SEG.single);
-    emit(plan, 15.0, "geyser2_W", "geyser", 1.3, SEG.single);
-    emit(plan, 16.6, "geyser3_E", "geyser", 1.0, SEG.single);
+    emit(plan, 15.0, "geyser2_E", "geyser", 1.3, SEG.single);
+    emit(plan, 16.6, "geyser3_W", "geyser", 1.0, SEG.single);
     // ---- 3 双色牡丹 (西) + 金菊 (东) ----
     for (const [id, side] of [["peony2", -1], ["kikuG", 1]]) {
       const t = pickSide("peony", side, 17.5 - TR.peony[1]);
@@ -216,7 +219,7 @@ export function createFireworkShowJp({ fireworks, fwTrails, fwGround, player, pa
       if (t) plan.push(launch(63.0 + (i % 2) * 0.12, t, rand(TR.kamuro), "kamuro", SEG.kamuro));
     }
     // ---- 11 收尾: 地面金喷泉 ----
-    emit(plan, 69.5, "geyser2_W", "geyser", 1.5, SEG.close);
+    emit(plan, 69.5, "geyser2_E", "geyser", 1.5, SEG.close);
     emit(plan, 70.3, "geyser1_E", "geyser", 1.3, SEG.close);
     st.counts = JP_SEGMENTS.map((_, i) => plan.filter((c) => c.wave === i && !c.emit).length);
     st.emitterCues = plan.filter((c) => c.emit).length;

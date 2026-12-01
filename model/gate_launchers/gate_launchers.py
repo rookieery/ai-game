@@ -1,729 +1,581 @@
 # -*- coding: utf-8 -*-
 """
-门口花火阵 —— 第二种塔顶大秀「和风·菊」的实体发射器组 (园区入口, 主路两侧) + 两座点火台 (大门里侧 / 缠魂塔环廊)。
+门口花火阵 —— 第二种大秀「和风·菊」的实体发射器组 (园区入口, 主路两侧) + 两座点火台 (大门里侧 / 缠魂塔环廊) + 场地灯柱 + 地面喷泉件。
 独立小资产, 不动 park_env.glb。
 Run: /e/blender/blender.exe --background --python model/gate_launchers/gate_launchers.py             -> 本目录 (glb + 清单), 再 npm run assets:sync
-    /e/blender/blender.exe --background --python model/gate_launchers/gate_launchers.py -- preview   -> shots/fw_gate/asset/ (沙盒预览, 不入库)
-先跑 make_tags.py 生成行灯名牌的图集 tags.png。
+先跑 make_tags.py 生成名牌图集 tags.png。
 
-家族基因同 park_env.py 的 _lw_A/B/C 与 salute_launcher.py (木结构 + 铁艺管件 + 点火箱红钮 + 暖光小灯串);
-型号识别 = 管口发光环颜色 + 剪影 + 行灯名牌上的花名。每种花型一个型号:
-  K   菊砲     石座木甲板上的大臼炮 (巨菊 · 白环) + 木桶里的两根副炮 (芯 · 红环 / 牡丹·金菊 · 天蓝环)
-  R   小菊筒   木桶单管 (小金菊 · 金环)
-  KA  滝架     雪橇排架上的五根臼炮, 扇开 (金瀑布 · 琥珀环)
-  Y   柳架     前轴上挂八根细管的扇形长排架 (银柳 · 银环)
-  H   椰架     A 字木架七管 (金椰束 · 金环)
-  U   雨架     轻木 X 架六根细管, 杆下挂水滴 (银雨 · 天蓝环)
-  A   紅架     木箱排架三管, 前角挂红灯 (红星带 · 红环)
-  S   閃架     木箱上四根短管, 后栏四颗白玻璃球 (白闪排 · 白环)
-  F   噴筒     石板上的锥形喷泉筒      G 泉筒  三脚架上的高喷筒      C 点火台  斜面操作台 + 红钮 + 行灯「花火」(大门里侧 / 缠魂塔环廊的长椅东侧)
-  L   场地灯柱 4 米行灯柱 (每翼两根; 清单里给点光)
+烟花 v2.7 (2026-12-01) 造型重做 (评审 18/40; 用户定: 一种花型一个原型 / 门口是本体 / 靠自身微发光「强」/ 象牙管面):
+  一种花型一个原型 —— 每个型号有自己的骨架剪影, 加一个呼应花型的母题件; 造型词汇与构件见 launcher_kit.py。管口位置与轴向一个数都没动 (弹道契约)。
+    K 主炮台 (巨菊 + 芯 + 牡丹·金菊) / R 小筒墩 (小金菊) / KA 台口架 (金瀑布) / H 孔雀屏架 (金椰束) / Y 垂枝架 (银柳, 两座) / U 云棚架 (银雨) /
+    AR 五芒星架 (红星带) / S 烛台架 (白闪排) / F 莲蓬噴口 / G 香炉泉筒 / C 点火台 / L 场地灯柱
+  型号识别 = 骨架剪影 + 管身中段的花型色带与唇下发光箍 + 花型色的灯玻璃 + 名牌 (简体花名)。展示架的点火箱扣着闭盖 (留作将来的点射位), 点火台是开盖红钮。
 弹道契约: 每根管的管口位置与轴向写进清单 (app 坐标), 游戏里弹沿管轴出膛、升到最高点炸 (fx/fw_show_jp.js)。
-夜园里没有环境贴图, 纯金属是黑的 (park_env.py 第五批铁件的结论): 这里的亮钢 / 黄铜都以电介质为主, 木石比园内默认亮一档。
+夜园里没有环境贴图, 纯金属是黑的: 这里的亮钢 / 黄铜都以电介质为主; 结构材质带微自发光 (launcher_kit.build_materials)。
 
-坐标: blender (x, y, z_up), +Y = 北; app = (x, z = -y, 高 = z)。型号的局部: -Y = 炮口正前方, +X = 面向炮口时的左手边;
-  局部方位角 a > 0 = 向左 (+X) 偏; 世界方位 = 单元朝向 - a。西翼 = 东翼整组关于 x = 0 镜像 (合并时翻面序, 名牌的 UV 同步翻转)。
+坐标: blender (x, y, z_up), +Y = 北; app = (x, z = -y, 高 = z)。型号的局部: -Y = 炮口正前方, +X = 炮口的左手边;
+  东翼的局部 +X = 西 (主路那一侧), +Y = 南 (大门口那一侧) —— 灯和名牌的挑臂朝这边。西翼 = 东翼整组关于 x = 0 镜像 (合并时翻面序, 名牌的 UV 同步翻转)。
 """
 import bpy
 import json
 import sys
-from math import radians, pi, cos, sin
+sys.dont_write_bytecode = True          # 导入构件库不在仓库里留 __pycache__
+from math import radians, pi, cos, sin, tan, hypot, degrees, asin
 from pathlib import Path
 from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
-PREVIEW = "preview" in sys.argv
-DEST = Path("shots/fw_gate/asset") if PREVIEW else HERE   # 正式产物在本目录 (源头); npm run assets:sync 同步到 public/assets/models/
-DEST.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(HERE))
+import launcher_kit                      # 图元 / 材质 / 构件 / 母题件 (同目录)
+from launcher_kit import *               # noqa: F401,F403 —— 型号函数直接用图元与构件名
 
 bpy.ops.wm.read_factory_settings(use_empty=True)   # -b 后台启动 ≠ 空场景: 先清掉默认立方体/灯/相机
 sc = bpy.context.scene
 col = bpy.data.collections.new("GateLaunchers")
+launcher_kit.col = col
 sc.collection.children.link(col)
+M = launcher_kit.build_materials(HERE / "tags.png", level="hi")   # 微发光「强」(2026-12-01 用户在沙盒三档里定的)
+N_TAG = len(TAGS)
 
-# 型别色 (管口发光环 / 行灯 / 名牌灯): 与烟花的配色对上
-ACC = {"kiku": "#FFF4EC", "pistil": "#FF5A4F", "peony": "#5AD8FF", "ring": "#FFD27A", "kamuro": "#FFC070",
-       "yanagi": "#DCE4F2", "brush": "#FFB340", "srain": "#8FB8FF", "reds": "#FF3B2E", "wflash": "#FFFFFF", "warm": "#FFE9C4"}
-TAGS = ["菊", "小菊", "滝", "柳", "椰", "雨", "紅", "閃", "噴", "泉", "花火"]      # 与 make_tags.py 的格子顺序一致 (契约)
-
-
-# ----------------------------------------------------------------- utils (照抄 park_env.py / salute_launcher.py: bpy.data 直建网格, 不用 ops) ---
-def sock(node, ident):
-    for s in node.inputs:
-        if s.identifier == ident:
-            return s
-    return None
-
-
-def hex_lin(h, a=1.0):
-    h = h.lstrip("#")
-    out = []
-    for i in (0, 2, 4):
-        c = int(h[i:i + 2], 16) / 255.0
-        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
-    return (*out, a)
-
-
-def _new_obj(name, verts, faces, mat, sm):
-    me = bpy.data.meshes.new(name)
-    me.from_pydata(verts, [], faces)
-    me.validate(verbose=False)
-    me.update()
-    if mat:
-        me.materials.append(mat)
-    if sm:
-        for p in me.polygons:
-            p.use_smooth = True
-    ob = bpy.data.objects.new(name, me)
-    col.objects.link(ob)
-    return ob
-
-
-def add_cyl(name, r, depth, loc, rot=(0, 0, 0), mat=None, verts=12, sm=True):
-    hz = depth / 2
-    vs = [(r * cos(2 * pi * i / verts), r * sin(2 * pi * i / verts), -hz) for i in range(verts)]
-    vs += [(r * cos(2 * pi * i / verts), r * sin(2 * pi * i / verts), hz) for i in range(verts)]
-    fs = [(i, (i + 1) % verts, verts + (i + 1) % verts, verts + i) for i in range(verts)]
-    fs.append(tuple(range(verts - 1, -1, -1)))
-    fs.append(tuple(range(verts, verts * 2)))
-    ob = _new_obj(name, vs, fs, mat, sm)
-    ob.location = loc
-    ob.rotation_euler = rot
-    return ob
-
-
-def add_frustum(name, r0, r1, depth, loc, mat=None, verts=12, sm=True):
-    """圆台: 底半径 r0, 顶半径 r1"""
-    hz = depth / 2
-    vs = [(r0 * cos(2 * pi * i / verts), r0 * sin(2 * pi * i / verts), -hz) for i in range(verts)]
-    vs += [(r1 * cos(2 * pi * i / verts), r1 * sin(2 * pi * i / verts), hz) for i in range(verts)]
-    fs = [(i, (i + 1) % verts, verts + (i + 1) % verts, verts + i) for i in range(verts)]
-    fs.append(tuple(range(verts - 1, -1, -1)))
-    fs.append(tuple(range(verts, verts * 2)))
-    ob = _new_obj(name, vs, fs, mat, sm)
-    ob.location = loc
-    return ob
-
-
-def cyl_between(name, p1, p2, r, mat, verts=6, sm=True):
-    p1, p2 = Vector(p1), Vector(p2)
-    d = p2 - p1
-    ob = add_cyl(name, r, 1.0, tuple((p1 + p2) / 2), (0, 0, 0), mat, verts, sm)
-    ob.scale = (1, 1, max(d.length, 1e-4))
-    ob.rotation_euler = d.to_track_quat("Z", "Y").to_euler()
-    return ob
-
-
-def add_torus(name, R, tube, loc, rot=(0, 0, 0), mat=None, ms=16, ns=5, scale=(1, 1, 1)):
-    vs, fs = [], []
-    for i in range(ms):
-        a = 2 * pi * i / ms
-        for j in range(ns):
-            b = 2 * pi * j / ns
-            vs.append(((R + tube * cos(b)) * cos(a), (R + tube * cos(b)) * sin(a), tube * sin(b)))
-    for i in range(ms):
-        i2 = (i + 1) % ms
-        for j in range(ns):
-            j2 = (j + 1) % ns
-            fs.append((i * ns + j, i2 * ns + j, i2 * ns + j2, i * ns + j2))
-    ob = _new_obj(name, vs, fs, mat, True)
-    ob.location = loc
-    ob.rotation_euler = rot
-    ob.scale = scale
-    return ob
-
-
-def add_box(name, size, loc, rot=(0, 0, 0), mat=None):
-    vs = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5),
-          (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
-    fs = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
-    ob = _new_obj(name, vs, fs, mat, False)
-    ob.location = loc
-    ob.rotation_euler = rot
-    ob.scale = size
-    return ob
-
-
-def add_cone(name, r, depth, loc, mat=None, verts=8, rot=(0, 0, 0)):
-    hz = depth / 2
-    vs = [(r * cos(2 * pi * i / verts), r * sin(2 * pi * i / verts), -hz) for i in range(verts)] + [(0, 0, hz)]
-    fs = [(i, (i + 1) % verts, verts) for i in range(verts)] + [tuple(range(verts - 1, -1, -1))]
-    ob = _new_obj(name, vs, fs, mat, True)
-    ob.location = loc
-    ob.rotation_euler = rot
-    return ob
-
-
-def add_sphere(name, r, loc, mat=None, seg=10, ring=6, scale=(1, 1, 1)):
-    vs = [(0, 0, r)]
-    for j in range(1, ring):
-        phi = pi * j / ring
-        sp, cp = sin(phi), cos(phi)
-        for i in range(seg):
-            th = 2 * pi * i / seg
-            vs.append((r * sp * cos(th), r * sp * sin(th), r * cp))
-    vs.append((0, 0, -r))
-    bot_i = len(vs) - 1
-    fs = [(0, 1 + i, 1 + (i + 1) % seg) for i in range(seg)]
-    for j in range(ring - 2):
-        row0, row1 = 1 + j * seg, 1 + (j + 1) * seg
-        for i in range(seg):
-            i2 = (i + 1) % seg
-            fs.append((row0 + i, row1 + i, row1 + i2, row0 + i2))
-    last = 1 + (ring - 2) * seg
-    fs += [(bot_i, last + (i + 1) % seg, last + i) for i in range(seg)]
-    ob = _new_obj(name, vs, fs, mat, True)
-    ob.location = loc
-    ob.scale = scale
-    return ob
-
-
-def add_tag(name, loc, rot, cell, n_cells, w=0.27, h=0.33):
-    """行灯名牌: 正 (-Y) 反 (+Y) 两块面, UV 取图集第 cell 格; 背面水平翻转, 从背后看字也是正的"""
-    vs = [(-w / 2, 0, -h / 2), (w / 2, 0, -h / 2), (w / 2, 0, h / 2), (-w / 2, 0, h / 2),
-          (-w / 2, 0.004, -h / 2), (-w / 2, 0.004, h / 2), (w / 2, 0.004, h / 2), (w / 2, 0.004, -h / 2)]
-    fs = [(0, 1, 2, 3), (4, 5, 6, 7)]
-    uvs = [[(1, 0), (0, 0), (0, 1), (1, 1)], [(0, 0), (0, 1), (1, 1), (1, 0)]]
-    me = bpy.data.meshes.new(name)
-    me.from_pydata(vs, [], fs)
-    me.validate(verbose=False)
-    me.update()
-    uv = me.uv_layers.new(name="UVMap")
-    for poly in me.polygons:
-        for li, (u, v) in zip(poly.loop_indices, uvs[poly.index]):
-            uv.data[li].uv = ((cell + u) / n_cells, v)
-    me.materials.append(M["tag"])
-    ob = bpy.data.objects.new(name, me)
-    col.objects.link(ob)
-    ob.location = loc
-    ob.rotation_euler = rot
-    ob["tag_cell"] = cell
-    return ob
-
-
-def fwd(elev, az):
-    """炮管方向: 高出水平面 elev, 水平方位 az (局部 -Y 为正前方, az > 0 向左 / +X 偏)。
-    注意圆柱 / 环的欧拉角是 (90° - elev, 0, az): 绕 X 转 θ 时 +Z 轴变成 (0, -sinθ, cosθ), θ 与仰角互余 (2026-11-29 第一版把两者当成同一个, 90 根管全横躺着)"""
+# ----------------------------------------------------------------- 管口契约 (弹道契约; 造型重做时一个数都没动) ---
+# v2.5 的排法: 管口 = base + fwd(elev, az) × L0。下面 tube_layout 逐行照抄那一版的 base / 仰角 / 方位 / L0 (算式与次序都相同 → 管口逐位相同;
+# scripts/verify_launchers.mjs 拿改前那份清单逐项核对)。新造型的管子往管口后面加长 (TUBE 的 L), 管口不动。
+def fwd(elev, az=0.0):
+    """炮管方向: 高出水平面 elev, 水平方位 az (局部 -Y 为正前方, az > 0 向 +X 偏)"""
     return Vector((sin(az) * cos(elev), -cos(az) * cos(elev), sin(elev)))
 
 
-# ----------------------------------------------------------------- 材质 (名字加 GL_ 前缀, 防与园区 / 其它资产串用) ---
-def make_mat(name, color, rough=0.5, metal=0.0, emit=None, strength=0.0):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    nt = m.node_tree
-    p = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-    if p is None:   # 5.3: use_nodes 不一定自动建节点
-        p = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        o = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None) or nt.nodes.new("ShaderNodeOutputMaterial")
-        nt.links.new(p.outputs["BSDF"], o.inputs["Surface"])
-    s = sock(p, "Base Color")
-    if s:
-        s.default_value = (*hex_lin(color)[:3], 1.0)
-    s = sock(p, "Metallic")
-    if s:
-        s.default_value = metal
-    s = sock(p, "Roughness")
-    if s:
-        s.default_value = rough
-    if emit:
-        s = sock(p, "Emission Color")
-        if s:
-            s.default_value = hex_lin(emit)
-        s = sock(p, "Emission Strength")
-        if s:
-            s.default_value = strength
-    return m
-
-
-def make_tag_mat():
-    """名牌: 图集同时当底色和自发光 —— 夜里纸面微微亮 (0.9), 墨色的字是暗的"""
-    m = bpy.data.materials.new("GL_Tag")
-    m.use_nodes = True
-    nt = m.node_tree
-    for n in list(nt.nodes):
-        nt.nodes.remove(n)
-    p = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    out = nt.nodes.new("ShaderNodeOutputMaterial")
-    tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = bpy.data.images.load(str(HERE / "tags.png"), check_existing=True)
-    nt.links.new(tex.outputs["Color"], sock(p, "Base Color"))
-    nt.links.new(tex.outputs["Color"], sock(p, "Emission Color"))
-    sock(p, "Emission Strength").default_value = 0.9
-    sock(p, "Roughness").default_value = 0.8
-    nt.links.new(p.outputs["BSDF"], out.inputs["Surface"])
-    return m
-
-
-M = {
-    "wood": make_mat("GL_Wood", "#7E6040", rough=0.85),          # 比园内默认木色亮一档: 夜园里深色件是纯黑
-    "wood_d": make_mat("GL_WoodDark", "#57432E", rough=0.9),
-    "wood_l": make_mat("GL_WoodLight", "#9A7A56", rough=0.85),
-    "iron": make_mat("GL_Iron", "#555C74", rough=0.6, metal=0.15),
-    "metal_d": make_mat("GL_MetalDark", "#3E4458", rough=0.65, metal=0.15),
-    "steel": make_mat("GL_Steel", "#7C8698", rough=0.4, metal=0.3),   # 炮管: 电介质为主的亮钢
-    "brass": make_mat("GL_Brass", "#B08A3E", rough=0.45, metal=0.3, emit="#C9A227", strength=0.12),
-    "stone": make_mat("GL_Stone", "#5E6476", rough=0.85),
-    "sand": make_mat("GL_Sandbag", "#8A7A5E", rough=0.95),
-    "ivory": make_mat("GL_Ivory", "#D8D2C2", rough=0.6),
-    "red": make_mat("GL_Red", "#C43B3B", rough=0.5),
-    "button": make_mat("GL_EmitButton", "#E0453A", rough=0.4, emit="#E0453A", strength=0.5),
-    "warm": make_mat("GL_EmitWarm", ACC["warm"], emit=ACC["warm"], strength=2.6),     # 灯珠
-    "paper": make_mat("GL_Paper", "#F1E4C8", emit="#FFE2B0", strength=1.2),           # 场地点火台的行灯纸面
-    "pumpkin": make_mat("GL_Pumpkin", "#C87419", rough=0.7),
-    "stem": make_mat("GL_Stem", "#3E5230", rough=0.8),
-    "tag": None,
-}
-for _role, _hx in ACC.items():
-    M["acc_" + _role] = make_mat(f"GL_Ring_{_role}", _hx, rough=0.4, emit=_hx, strength=1.25)   # 型别环: 与园内发射架同为柔光 (近景不糊 bloom)
-    M["lan_" + _role] = make_mat(f"GL_Lantern_{_role}", _hx, rough=0.8, emit=_hx, strength=1.1)   # 行灯: 第一版 0.8, 近景近黑占比比园内发射架暗一档 → 提到 1.1
-M["tag"] = make_tag_mat()
-
-
-# ----------------------------------------------------------------- 基础构件 ---
-def mortar(o, tag, base, elev, az, r, L, acc, slim=False):
-    """一根炮管: 管尾中心在 base, 沿 fwd 伸出 L; 管口发光环 (型别色) + 铁箍 + 铜箍 + 引信珠。返回 (管口位置, 方向)"""
+def old_muzzle(base, elev, az, L0):
     d = fwd(elev, az)
-    rot = (pi / 2 - elev, 0, az)   # 见 fwd: 欧拉角与仰角互余
     b = Vector(base)
-    o.append(add_cyl(f"{tag}_tube", r, L, tuple(b + d * (L / 2)), rot=rot, mat=M["steel"], verts=14))
-    o.append(add_cyl(f"{tag}_lip", r * 1.1, 0.07, tuple(b + d * (L - 0.045)), rot=rot, mat=M["steel"], verts=14))
-    o.append(add_torus(f"{tag}_ring", r * 0.8, 0.028 if not slim else 0.02, tuple(b + d * (L - 0.005)), rot=rot, mat=acc))
-    for k, t in enumerate((0.3,) if slim else (0.28, 0.6)):
-        o.append(add_torus(f"{tag}_band{k}", r * 1.05, 0.018, tuple(b + d * (L * t)), rot=rot, mat=M["metal_d"]))
-    o.append(add_torus(f"{tag}_brass", r * 1.05, 0.014, tuple(b + d * (L * 0.84)), rot=rot, mat=M["brass"]))
-    o.append(add_sphere(f"{tag}_fuse", r * 0.2, tuple(b - d * (r * 0.25)), mat=M["warm"], seg=6, ring=4))
-    return b + d * L, d
+    return b + d * L0, d
 
 
-def timber(o, name, p1, p2, w, mat, h=None):
-    """方木: 截面 w x h, 从 p1 到 p2"""
-    p1, p2 = Vector(p1), Vector(p2)
-    ob = add_box(name, (w, h or w, (p2 - p1).length), tuple((p1 + p2) / 2), mat=mat)
-    ob.rotation_euler = (p2 - p1).to_track_quat("Z", "Y").to_euler()
-    o.append(ob)
-    return ob
+AZS = {"H": [27, 18, 9, 0, -9, -18, -27], "Y2": [35, 25, 15, 5, -5, -15, -25, -35], "Y1": [28, 20, 12, 4, -4, -12, -20, -28],
+       "S": [15, 5, -5, -15], "U": [25, 15, 5, -5, -15, -25], "AR": [20, 0, -20]}
+ELEV = {"K": 80, "R": 62, "KA": 72, "H": 52, "Y": 60, "S": 50, "U": 58, "AR": 48}   # 各型号管子高出水平面的角度 (自检用)
 
 
-def lantern(o, tag, pos, r, mat, drop=0.2):
-    """吊灯: 链 + 纸灯 (略长圆) + 上下帽。返回灯心"""
-    p = Vector(pos)
-    if drop > 0:
-        o.append(cyl_between(f"{tag}_chain", p, p - Vector((0, 0, drop)), 0.01, M["iron"], verts=5))
-    c = p - Vector((0, 0, drop + r * 1.2))
-    o.append(add_sphere(f"{tag}_body", r, tuple(c), mat=mat, seg=12, ring=7, scale=(1, 1, 1.25)))
-    o.append(add_cone(f"{tag}_capT", r * 0.7, 0.07, tuple(c + Vector((0, 0, r * 1.32))), mat=M["metal_d"], verts=10))
-    o.append(add_cyl(f"{tag}_capB", r * 0.45, 0.03, tuple(c - Vector((0, 0, r * 1.28))), mat=M["metal_d"], verts=10))
-    return c
+def tube_layout(key, azs):
+    """[(花型角色, 管口, 轴向)] —— 型号的局部坐标"""
+    E = radians
+    R = []
+    if key == "K":
+        R.append(("kiku", *old_muzzle((-0.95, 0.30, 1.04), E(80), 0.0, 2.0)))
+        for x, role in ((0.0, "pistil"), (0.95, "peony")):
+            R.append((role, *old_muzzle((x, 0.30, 0.80), E(80), 0.0, 1.35)))
+    elif key == "R":
+        R.append(("ring", *old_muzzle((0, 0.08, 0.44), E(62), 0.0, 0.95)))
+    elif key == "KA":
+        for i, x in enumerate((-1.4, -0.7, 0.0, 0.7, 1.4)):
+            R.append(("kamuro", *old_muzzle((x, 0.25, 0.48), E(72), E(-20 + 10 * i), 1.35)))
+    elif key == "H":
+        for i, x in enumerate((1.35, 0.9, 0.45, 0.0, -0.45, -0.9, -1.35)):
+            az = E(azs[i])
+            R.append(("brush", *old_muzzle(Vector((x, -0.1, 1.38)) - fwd(E(52), az) * 0.2, E(52), az, 1.1)))
+    elif key == "Y":
+        for i, x in enumerate((1.4, 1.0, 0.6, 0.2, -0.2, -0.6, -1.0, -1.4)):
+            az = E(azs[i])
+            R.append(("yanagi", *old_muzzle(Vector((x, -0.15, 0.8)) - fwd(E(60), az) * 0.16, E(60), az, 0.95)))
+    elif key == "S":
+        for i, x in enumerate((0.72, 0.24, -0.24, -0.72)):
+            R.append(("wflash", *old_muzzle((x, 0.1, 0.5), E(50), E(azs[i]), 0.75)))
+    elif key == "U":
+        for i, x in enumerate((1.25, 0.75, 0.25, -0.25, -0.75, -1.25)):
+            az = E(azs[i])
+            R.append(("srain", *old_muzzle(Vector((x, 0.1, 1.3)) - fwd(E(58), az) * 0.16, E(58), az, 0.9)))
+    elif key == "AR":
+        for i, x in enumerate((0.68, 0.0, -0.68)):
+            R.append(("reds", *old_muzzle((x, -0.02, 0.42), E(48), E(azs[i]), 0.95)))
+    return R
 
 
-def firebox(o, tag, x, y, yaw=0.0):
-    """家族基因: 点火箱 + 红蘑菇钮 + 推杆 (照抄 park_env._lw_firebox; 钮在朝 -Y 的一面)"""
-    ox, oy = 0.1 * sin(yaw), -0.1 * cos(yaw)
-    o.append(add_box(f"{tag}_FBbody", (0.42, 0.3, 0.3), (x, y, 0.15), rot=(0, 0, yaw), mat=M["wood_d"]))
-    o.append(add_box(f"{tag}_FBlip", (0.46, 0.34, 0.04), (x, y, 0.31), rot=(0, 0, yaw), mat=M["wood"]))
-    o.append(add_cyl(f"{tag}_FBbtn", 0.06, 0.05, (x + ox, y + oy, 0.355), mat=M["red"], verts=10))
-    o.append(add_sphere(f"{tag}_FBcap", 0.055, (x + ox, y + oy, 0.385), mat=M["red"], seg=8, ring=5))
-    o.append(cyl_between(f"{tag}_FBlever", (x + 0.16 * cos(yaw) + ox, y + 0.16 * sin(yaw) + oy * 0.5, 0.3),
-                         (x + 0.26 * cos(yaw) + ox * 1.2, y + 0.26 * sin(yaw) + oy * 0.6, 0.5), 0.014, M["iron"], verts=5))
+# ----------------------------------------------------------------- 型号 (局部坐标: -Y = 炮口正前方; 返回 (部件, 管)) ---
+# 管 = mortar 的几何信息 (花型角色 / 管口 / 轴向 / 半径 / 管长 …)。方位角 a > 0 向炮口左手边偏。
+TUBE = {"K": {"kiku": (0.32, 2.6), "pistil": (0.15, 1.75), "peony": (0.15, 1.75)}, "R": {"ring": (0.11, 1.20)},
+        "KA": {"kamuro": (0.20, 1.65)}, "H": {"brush": (0.095, 1.35)}, "Y": {"yanagi": (0.085, 1.20)},
+        "S": {"wflash": (0.115, 1.05)}, "U": {"srain": (0.065, 1.15)}, "AR": {"reds": (0.10, 1.15)}}   # (半径, 管长): 管口不动, 往后加长
 
 
-def post(o, tag, xy, h, role, cell, arm=0.36):
-    """行灯柱: 石础 + 木柱 + 悬臂 (朝 +X = 路那一侧) + 行灯 (花型色纸面) + 名牌 (面朝 +X)。返回灯心"""
-    x, y = xy
-    o.append(add_cyl(f"{tag}_base", 0.15, 0.22, (x, y, 0.11), mat=M["stone"], verts=8))
-    o.append(add_cyl(f"{tag}_pole", 0.045, h, (x, y, h / 2), mat=M["wood_d"], verts=8))
-    o.append(add_sphere(f"{tag}_finial", 0.05, (x, y, h + 0.03), mat=M["warm"], seg=6, ring=4))
-    lx, lz = x + arm, h - 0.1
-    o.append(cyl_between(f"{tag}_arm", (x, y, lz), (lx, y, lz), 0.022, M["iron"], verts=6))
-    o.append(cyl_between(f"{tag}_brace", (x, y, h - 0.45), (x + arm * 0.6, y, lz), 0.012, M["iron"], verts=5))
-    c = lantern(o, tag, (lx, y, lz), 0.15, M["lan_" + role], drop=0.2)
-    o.append(add_box(f"{tag}_tagBack", (0.02, 0.33, 0.39), (lx - 0.012, y, c.z - 0.43), mat=M["wood_d"]))
-    o.append(cyl_between(f"{tag}_tagWire", (lx, y, c.z - 0.19), (lx, y, c.z - 0.25), 0.006, M["iron"], verts=4))
-    o.append(add_tag(f"{tag}_tag", (lx, y, c.z - 0.43), (0, 0, pi / 2), cell, len(TAGS)))
-    return c
+def mk_tubes(o, tag, tubes, key, M, **kw):
+    """按管口契约 (tube_layout) 建这一座的管子; 返回每根管的几何信息 (清单与引线用)"""
+    out = []
+    for i, (role, mz, md) in enumerate(tubes):
+        r, L = TUBE[key][role]
+        out.append(mortar(o, f"{tag}_t{i}", mz, md, r, L, role, M, **kw))
+    return out
 
 
-def bulbs(o, tag, p1, p2, n, alt):
-    """灯串: 一根细杆, 上面交替挂暖白 / 型别色的灯珠"""
-    p1, p2 = Vector(p1), Vector(p2)
-    o.append(cyl_between(f"{tag}_wire", p1, p2, 0.006, M["iron"], verts=4))
-    for k in range(n):
-        p = p1.lerp(p2, (k + 0.5) / n)
-        o.append(add_sphere(f"{tag}_b{k}", 0.035, (p.x, p.y, p.z - 0.055), mat=M["warm"] if k % 2 == 0 else alt, seg=6, ring=4))
+def hex_plinth(o, tag, M, r, h, xy=(0, 0), rim=True, velvet_deck=False):
+    o.append(add_cyl(f"{tag}_pl", r, h, (xy[0], xy[1], h / 2), UP, M["stone"], 6, xdir=(1, 0.35, 0)))
+    if rim:
+        o.append(add_torus(f"{tag}_rim", r - 0.012, 0.020, (xy[0], xy[1], h - 0.012), UP, M["gold"], ms=6, ns=5, xdir=(1, 0.35, 0)))
+    if velvet_deck:
+        o.append(add_cyl(f"{tag}_deck", r - 0.16, 0.08, (xy[0], xy[1], h + 0.04), UP, M["velvet"], 6, xdir=(1, 0.35, 0)))
+        o.append(add_torus(f"{tag}_drim", r - 0.17, 0.014, (xy[0], xy[1], h + 0.075), UP, M["gold"], ms=6, ns=4, xdir=(1, 0.35, 0)))
+        return h + 0.08
+    return h
 
 
-def crate(o, tag, x, y, yaw, tip):
-    """弹药箱: 箱体 + 三颗露头的弹 (型别色尖)"""
-    o.append(add_box(f"{tag}_box", (0.5, 0.46, 0.34), (x, y, 0.17), rot=(0, 0, yaw), mat=M["wood_d"]))
-    o.append(add_box(f"{tag}_lip", (0.54, 0.5, 0.04), (x, y, 0.36), rot=(0, 0, yaw), mat=M["wood"]))
-    for k, dy in enumerate((-0.13, 0.0, 0.13)):
-        px, py = x - dy * sin(yaw), y + dy * cos(yaw)
-        o.append(add_cyl(f"{tag}_shell{k}", 0.06, 0.16, (px + 0.04 * k - 0.04, py, 0.43), rot=(radians(-10), 0, 0), mat=M["steel"], verts=8))
-        o.append(add_cone(f"{tag}_tip{k}", 0.06, 0.11, (px + 0.04 * k - 0.04, py + 0.012, 0.565), mat=tip, verts=8))
+# K 巨菊 · 主炮台: 六角石座 + 绒面甲板; 石鼓上的主炮 (耳轴鞍座 + 俯仰弧 + 一圈菊花瓣盘); 两根副炮 (芯 / 牡丹·金菊) 各一朵花盘
+def b_kiku(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "K", M)
+    top = hex_plinth(o, tag, M, 1.92, 0.34, (0, 0.15), velvet_deck=True)
+    o.append(add_box(f"{tag}_step", (1.7, 0.55, 0.17), (0, -1.98, 0.085), UP, (1, 0, 0), M["stone"]))
+    o.append(cyl_between(f"{tag}_stepL", (-0.85, -2.255, 0.17), (0.85, -2.255, 0.17), 0.010, M["gold"], 6))
+    tk, tp, tn = T
+    o.append(add_cyl(f"{tag}_drum", 0.52, 0.48, (tk["pivot"].x, tk["pivot"].y, top + 0.24), UP, M["stone"], 12))
+    o.append(add_torus(f"{tag}_drumR", 0.52, 0.016, (tk["pivot"].x, tk["pivot"].y, top + 0.47), UP, M["gold"], ms=16, ns=4))
+    cradle(o, tag + "_ck", tk, M, h0=top + 0.48)
+    petal_disk(o, tag + "_pd", tk, M, 0.80, n=16, w=0.30, at=0.33)
+    for j, t in enumerate((tp, tn)):
+        cradle(o, f"{tag}_c{j}", t, M, h0=top)
+        petal_disk(o, f"{tag}_pd{j}", t, M, 0.36 if j == 0 else 0.42, n=10 if j == 0 else 12, w=0.50 if j == 0 else 0.56, at=0.34)
+    lamp_plate(o, tag, (1.42, 0.98), M, "kiku", "巨菊", h_arm=1.62, arm=0.46, yaw=radians(125))
+    firebox(o, tag, -1.72, -0.52, M, radians(150), open=False, tubes=T)
+    pumpkin(o, tag + "_p0", 0.42, -1.02, top, M, 0.85)
+    pumpkin(o, tag + "_p1", 1.42, -0.30, top, M, 0.6, face=False)
+    return T
 
 
-def barrel(o, tag, x, y, r, h):
-    o.append(add_cyl(f"{tag}_body", r, h, (x, y, h / 2), mat=M["wood_d"], verts=12))
-    o.append(add_torus(f"{tag}_hoop", r * 1.02, 0.016, (x, y, h * 0.75), mat=M["iron"]))
-    o.append(add_torus(f"{tag}_hoop2", r * 1.02, 0.016, (x, y, h * 0.25), mat=M["iron"]))
+# R 小金菊 · 小筒墩: 六角石墩上的单管 (鞍座) + 小金菊盘
+def b_ring(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "R", M)
+    top = hex_plinth(o, tag, M, 0.42, 0.22, (0, 0.08))
+    cradle(o, tag + "_c", T[0], M, h0=top)
+    petal_disk(o, tag + "_pd", T[0], M, 0.31, n=12, w=0.30, at=0.34)
+    lamp_plate(o, tag, (0.62, 0.40), M, "ring", "金菊", h_arm=1.18, arm=0.34, yaw=radians(125))
+    firebox(o, tag, -0.60, -0.16, M, radians(150), open=False, tubes=T)
+    return T
 
 
-def sandbags(o, tag, x, y, yaw, n):
-    for k in range(n):
-        px, py = x - (k - (n - 1) / 2) * 0.46 * sin(yaw), y + (k - (n - 1) / 2) * 0.46 * cos(yaw)
-        o.append(add_box(f"{tag}_{k}", (0.5, 0.3, 0.17), (px, py, 0.085), rot=(0, 0, yaw + (0.12 if k % 2 else -0.1)), mat=M["sand"]))
+# KA 金瀑布 · 台口架: 两根铁柱一道横梁的「剧场台口」, 梁下垂一排鎏金帘檐; 柱下一排五根管
+def b_kamuro(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "KA", M)
+    for sgn in (-1, 1):
+        x = sgn * 2.38
+        o.append(add_box(f"{tag}_pb{sgn}", (0.46, 0.46, 0.24), (x, 0.95, 0.12), UP, (1, 0, 0), M["stone"]))
+        beam(o, f"{tag}_post{sgn}", (x, 0.95, 0.24), (x, 0.95, 2.55), 0.17, 0.17, M["iron"], M, trim=("front+", "front-"))
+        crescent(o, f"{tag}_cr{sgn}", (x, 0.95, 2.82), 0.15, M["gold"], 0.020, flip=(sgn < 0))
+        o.append(add_sphere(f"{tag}_pf{sgn}", 0.04, (x, 0.95, 2.60), M["gold"], seg=8, ring_n=5))
+    beam(o, f"{tag}_head", (-2.50, 0.95, 2.66), (2.50, 0.95, 2.66), 0.22, 0.20, M["iron"], M, trim=("top+", "top-"))
+    for sgn in (-1, 1):                                          # 内角上的鎏金雀替
+        x = sgn * 2.295
+        a0, a1 = (0.0, pi / 2) if sgn > 0 else (pi / 2, pi)
+        o.append(add_fanplate(f"{tag}_br{sgn}", 0.30, 0.345, a0, a1, 0.03, (x, 0.87, 2.56), (0, -1, 0), (1, 0, 0), M["gold"], seg=8))
+    valance(o, tag + "_vl", M, -2.22, 2.22, 0.86, 2.56, n=17, hmax=0.50)
+    valance(o, tag + "_vlb", M, -2.22, 2.22, 1.04, 2.56, n=17, hmax=0.50)          # 背面 (朝大门口) 同样一道: 进园时看到的是台口的另一面
+    beam(o, f"{tag}_base", (-1.78, 0.33, 0.10), (1.78, 0.33, 0.10), 0.34, 0.14, M["iron"], M, trim=("top+", "top-"))
+    for i, t in enumerate(T):
+        sb = saddle(o, f"{tag}_s{i}", t, M, t=0.22)
+        o.append(add_box(f"{tag}_sp{i}", (0.09, 0.09, max(0.04, sb.z - 0.17)), (sb.x, sb.y, (sb.z + 0.17) / 2), UP, t["side"], M["iron"]))
+    lamp_plate(o, tag, (2.38, 0.95), M, "kamuro", "瀑布", h_arm=1.66, arm=0.46, yaw=radians(125), z0=1.46)
+    firebox(o, tag, -1.98, -0.62, M, radians(160), open=False, tubes=T)
+    return T
 
 
-def pumpkin(o, tag, x, y, z, s=1.0):
-    o.append(add_sphere(f"{tag}_body", 0.2 * s, (x, y, z + 0.16 * s), mat=M["pumpkin"], seg=10, ring=6, scale=(1, 0.85, 0.78)))
-    o.append(add_cyl(f"{tag}_stem", 0.025 * s, 0.09 * s, (x, y, z + 0.36 * s), mat=M["stem"], verts=6))
+# H 金椰束 · 孔雀屏架: 管子后方一片撑开的扇形屏 (绒面 + 鎏金羽骨 + 一排羽眼); 管子架在一根横梁的鞍座上
+def b_brush(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "H", M)
+    peacock_screen(o, tag, M, "brush", hub=(0, 0.44, 0.24), R=2.42, half=74, n_ribs=13, eyes=7)
+    beam(o, f"{tag}_rail", (-1.50, -0.02, 1.10), (1.50, -0.02, 1.10), 0.11, 0.11, M["iron"], M, trim=("top+", "top-"))
+    for i, t in enumerate(T):
+        sb = saddle(o, f"{tag}_s{i}", t, M, t=0.26)
+        o.append(add_box(f"{tag}_sp{i}", (0.07, 0.07, max(0.04, sb.z - 1.155)), (sb.x, sb.y, (sb.z + 1.155) / 2), UP, t["side"], M["iron"]))
+    for sgn in (-1, 1):
+        o.append(add_cyl(f"{tag}_legF{sgn}", 0.030, (Vector((sgn * 1.50, -0.02, 1.10)) - Vector((sgn * 1.58, -0.85, 0.02))).length, tuple((Vector((sgn * 1.50, -0.02, 1.10)) + Vector((sgn * 1.58, -0.85, 0.02))) / 2),
+                         Vector((sgn * 1.50, -0.02, 1.10)) - Vector((sgn * 1.58, -0.85, 0.02)), M["iron"], 8))
+        o.append(add_cyl(f"{tag}_legB{sgn}", 0.030, (Vector((sgn * 1.50, -0.02, 1.10)) - Vector((sgn * 1.72, 0.92, 0.02))).length, tuple((Vector((sgn * 1.50, -0.02, 1.10)) + Vector((sgn * 1.72, 0.92, 0.02))) / 2),
+                         Vector((sgn * 1.50, -0.02, 1.10)) - Vector((sgn * 1.72, 0.92, 0.02)), M["iron"], 8))
+        o.append(add_sphere(f"{tag}_lf{sgn}", 0.07, (sgn * 1.58, -0.85, 0.04), M["stone"], seg=8, ring_n=5))
+        o.append(add_sphere(f"{tag}_lb{sgn}", 0.07, (sgn * 1.72, 0.92, 0.04), M["stone"], seg=8, ring_n=5))
+    lamp_plate(o, tag, (1.50, -0.02), M, "brush", "金椰", h_arm=1.56, arm=0.42, yaw=radians(125), z0=1.14)
+    firebox(o, tag, -1.72, -0.50, M, radians(160), open=False, tubes=T)
+    return T
 
 
-# ----------------------------------------------------------------- 型号 (局部坐标: -Y = 炮口正前方, +X = 左手边; 返回 (部件, 管)) ---
-# 管 = (花型角色, 管口位置, 管轴方向)。方位角 a > 0 向左偏, 世界方位 = 单元朝向 - a。
-def b_kiku(tag):
-    """菊砲: 石座 + 木甲板上的大臼炮 (巨菊), 两根斜撑; 木桶里的两根副炮 (芯 / 牡丹·金菊); 行灯柱; 点火箱"""
-    o, tubes = [], []
-    o.append(add_cyl(f"{tag}_plinth", 1.95, 0.5, (0, 0.15, 0.25), mat=M["stone"], verts=6))
-    o.append(add_cyl(f"{tag}_slab", 2.02, 0.08, (0, 0.15, 0.54), mat=M["metal_d"], verts=6))
-    o.append(add_box(f"{tag}_deck", (3.3, 1.7, 0.12), (0, 0.15, 0.64), mat=M["wood_d"]))
-    base = Vector((-0.95, 0.30, 1.04))
-    o.append(add_box(f"{tag}_saddle", (0.9, 1.0, 0.42), (-0.95, 0.30, 0.91), mat=M["wood_d"]))
-    o.append(add_box(f"{tag}_saddleTop", (0.98, 1.06, 0.05), (-0.95, 0.30, 1.145), mat=M["wood"]))
-    tubes.append(("kiku", *mortar(o, f"{tag}_kiku", base, radians(80), 0.0, 0.32, 2.0, M["acc_kiku"])))
-    for sx in (-1, 1):
-        timber(o, f"{tag}_strut{sx}", (-0.95 + sx * 0.64, -0.5, 0.7), (-0.95 + sx * 0.36, 0.1, 2.15), 0.09, M["wood"])
-    o.append(cyl_between(f"{tag}_brace", (-1.43, -0.19, 1.45), (-0.47, -0.19, 1.45), 0.04, M["iron"], verts=6))
-    for i, (x, role) in enumerate(((0.0, "pistil"), (0.95, "peony"))):
-        o.append(add_cyl(f"{tag}_bucket{i}", 0.33, 0.62, (x, 0.30, 0.95), mat=M["wood"], verts=12))
-        for zz in (0.72, 1.18):
-            o.append(add_torus(f"{tag}_hoop{i}{int(zz * 100)}", 0.335, 0.018, (x, 0.30, zz), mat=M["iron"]))
-        tubes.append((role, *mortar(o, f"{tag}_{role}", (x, 0.30, 0.80), radians(80), 0.0, 0.15, 1.35, M["acc_" + role])))
-    for sx in (-1.65, 1.65):   # 甲板前缘的挂灯小钩
-        o.append(cyl_between(f"{tag}_hook{sx}", (sx, -0.7, 0.7), (sx, -0.85, 0.7), 0.012, M["iron"], verts=4))
-    bulbs(o, f"{tag}_str", (-1.65, -0.85, 0.66), (1.65, -0.85, 0.66), 9, M["acc_kiku"])
-    post(o, tag, (1.6, 0.95), 3.5, "kiku", TAGS.index("菊"), arm=0.42)
-    firebox(o, tag, -2.15, -0.95, radians(150))
-    sandbags(o, f"{tag}_sb", 1.5, -0.5, 0.0, 2)
-    crate(o, f"{tag}_crate", -1.5, 0.95, radians(20), M["acc_pistil"])
-    pumpkin(o, tag, 0.45, 0.95, 0.70)
-    return o, tubes
+# Y 银柳 · 垂枝架: 一根高杆, 几条向前下弯的铁艺枝臂, 枝臂用斜吊杆吊着一根横梁 (管子在梁上的鞍座里), 枝上挂柳叶吊片
+def b_yanagi(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "Y", M)
+    o.append(add_cyl(f"{tag}_mb", 0.30, 0.16, (0, 0.75, 0.08), UP, M["stone"], 10))
+    o.append(add_cyl(f"{tag}_mast", 0.052, 2.62, (0, 0.75, 1.47), UP, M["iron"], 10, r1=0.034))
+    for z in (0.9, 1.7, 2.35):
+        o.append(add_torus(f"{tag}_mr{int(z * 10)}", 0.058, 0.011, (0, 0.75, z), UP, M["gold"], ms=10, ns=4))
+    crescent(o, tag + "_cr", (0, 0.75, 2.90), 0.20, M["gold"], 0.024)
+    beam(o, f"{tag}_rail", (-1.50, -0.14, 0.56), (1.50, -0.14, 0.56), 0.10, 0.10, M["iron"], M, trim=("front+", "front-"))
+    ends = [(-1.78, -0.76, 1.06), (-0.62, -0.80, 1.08), (0.62, -0.80, 1.08), (1.78, -0.76, 1.06)]
+    for i, e in enumerate(ends):
+        e = Vector(e)
+        p0 = Vector((0, 0.75, 2.42 - 0.06 * abs(i - 1.5)))
+        p1 = Vector((e.x * 0.92, -0.62, 2.62 - 0.10 * abs(i - 1.5)))
+        pts = [bez(p0, p1, e, k / 9) for k in range(10)]
+        o += cyl_path(f"{tag}_arm{i}", [tuple(p) for p in pts], 0.022, M["iron"], 7, knobs=False)
+        o.append(add_sphere(f"{tag}_ak{i}", 0.034, tuple(e), M["gold"], seg=8, ring_n=5))
+        for k in (5, 7):                                         # 柳叶吊片 (花型色): 挂在枝臂中段
+            p = pts[k]
+            o.append(cyl_between(f"{tag}_lc{i}{k}", tuple(p), tuple(p - UP * 0.10), 0.005, M["iron"], 4))
+            o.append(add_prism(f"{tag}_lf{i}{k}", [(-0.012, -0.085), (0, -0.10), (0.012, -0.085), (0.012, 0.085), (0, 0.10), (-0.012, 0.085)], 0.006, tuple(p - UP * 0.19), (0, -1, 0), (1, 0, 0), M["role_yanagi"]))
+        if i in (0, 3):                                          # 两根斜吊杆: 从枝臂梢头斜向下后到横梁两端
+            q = Vector((e.x * 0.84, -0.14, 0.61))
+            o.append(cyl_between(f"{tag}_hang{i}", tuple(e + Vector((0, 0, -0.02))), tuple(q), 0.013, M["iron"], 6))
+    for i, t in enumerate(T):
+        sb = saddle(o, f"{tag}_s{i}", t, M, t=0.26)
+        o.append(add_box(f"{tag}_sp{i}", (0.06, 0.06, max(0.04, sb.z - 0.61)), (sb.x, sb.y, (sb.z + 0.61) / 2), UP, t["side"], M["iron"]))
+    for sgn in (-1, 1):                                          # 横梁两端各一根斜撑回到杆脚 (不然整根梁是悬空的)
+        o.append(cyl_between(f"{tag}_stay{sgn}", (sgn * 1.46, -0.14, 0.56), (sgn * 0.24, 0.72, 0.14), 0.016, M["iron"], 6))
+    lamp_plate(o, tag, (0, 0.75), M, "yanagi", "银柳", h_arm=1.66, arm=0.52, yaw=radians(125), z0=1.36)
+    firebox(o, tag, -1.72, 0.52, M, radians(200), open=False, tubes=T)
+    return T
 
 
-def b_ring(tag):
-    """小菊筒: 石板上的木桶单管"""
-    o, tubes = [], []
-    o.append(add_cyl(f"{tag}_slab", 0.6, 0.14, (0, 0.04, 0.07), mat=M["stone"], verts=6))
-    o.append(add_cyl(f"{tag}_bucket", 0.26, 0.52, (0, 0.08, 0.40), mat=M["wood"], verts=12))
-    for zz in (0.22, 0.58):
-        o.append(add_torus(f"{tag}_hoop{int(zz * 100)}", 0.265, 0.016, (0, 0.08, zz), mat=M["iron"]))
-    mz, md = mortar(o, f"{tag}_tube", (0, 0.08, 0.44), radians(62), 0.0, 0.11, 0.95, M["acc_ring"], slim=True)
-    tubes.append(("ring", mz, md))
-    for sx in (-1, 1):
-        o.append(cyl_between(f"{tag}_stay{sx}", (sx * 0.45, -0.22, 0.14), tuple(Vector((0, 0.08, 0.44)) + md * 0.5 + Vector((sx * 0.13, 0, 0))), 0.014, M["iron"], verts=5))
-    post(o, tag, (0.66, 0.5), 2.1, "ring", TAGS.index("小菊"), arm=0.34)
-    firebox(o, tag, -0.78, -0.25, radians(150))
-    return o, tubes
+# U 银雨 · 云棚架: 四根细铁柱撑起一片绒面云棚, 棚前缘一排云头与坠滴 (花型色); 管子架在棚下的横梁上
+def b_srain(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "U", M)
+    for x in (-1.95, 1.95):
+        for y, z in ((-0.16, 2.56), (0.86, 2.62)):
+            o.append(add_cyl(f"{tag}_pb{x}{y}", 0.14, 0.10, (x, y, 0.05), UP, M["stone"], 8))
+            o.append(add_cyl(f"{tag}_p{x}{y}", 0.034, z - 0.10, (x, y, (z + 0.10) / 2), UP, M["iron"], 8))
+            o.append(add_sphere(f"{tag}_pf{x}{y}", 0.05, (x, y, z + 0.03), M["gold"], seg=8, ring_n=5))
+    o.append(add_prism(f"{tag}_cloud", [(-2.08, -0.59), (2.08, -0.59), (2.08, 0.59), (-2.08, 0.59)], 0.035, (0, 0.35, 2.62), (0, -0.068, 1), (1, 0, 0), M["cloth"]))
+    for y, z in ((-0.24, 2.58), (0.94, 2.66)):
+        o.append(cyl_between(f"{tag}_cf{y}", (-2.10, y, z), (2.10, y, z), 0.018, M["gold"], 6))
+    for sgn in (-1, 1):
+        o.append(cyl_between(f"{tag}_cs{sgn}", (sgn * 2.08, -0.24, 2.58), (sgn * 2.08, 0.94, 2.66), 0.018, M["gold"], 6))
+    for i in range(9):                                           # 云头: 前缘 9 个半圆绒面云片 + 鎏金云缘 + 坠滴
+        x = -1.84 + 3.68 * i / 8
+        o.append(add_fanplate(f"{tag}_sc{i}", 0.0, 0.17, 0.0, pi, 0.03, (x, -0.235, 2.50), (0, -1, 0), (1, 0, 0), M["cloth"], seg=12))
+        o.append(add_torus(f"{tag}_sr{i}", 0.17, 0.012, (x, -0.25, 2.50), (0, -1, 0), M["gold"], ms=12, ns=4, xdir=(1, 0, 0), a0=0.0, a1=pi))
+        o.append(add_sphere(f"{tag}_sd{i}", 0.052, (x, -0.235, 2.25), M["role_srain"], seg=10, ring_n=6, scale=(1, 1, 1.5)))
+        o.append(cyl_between(f"{tag}_dc{i}", (x, -0.235, 2.50), (x, -0.235, 2.33), 0.005, M["iron"], 4))
+    beam(o, f"{tag}_rail", (-1.32, 0.14, 1.07), (1.32, 0.14, 1.07), 0.09, 0.09, M["iron"], M, trim=("front+", "front-"))
+    o.append(cyl_between(f"{tag}_brk", (0, 0.30, 1.07), (0, 0.14, 1.07), 0.03, M["iron"], 6))
+    o.append(add_cyl(f"{tag}_pole", 0.034, 1.10, (0, 0.30, 0.55), UP, M["iron"], 8))
+    o.append(add_cyl(f"{tag}_pb2", 0.16, 0.08, (0, 0.30, 0.04), UP, M["stone"], 8))
+    for i, t in enumerate(T):
+        sb = saddle(o, f"{tag}_s{i}", t, M, t=0.26)
+        o.append(add_box(f"{tag}_sp{i}", (0.06, 0.06, max(0.04, sb.z - 1.115)), (sb.x, sb.y, (sb.z + 1.115) / 2), UP, t["side"], M["iron"]))
+    lamp_plate(o, tag, (1.95, -0.16), M, "srain", "银雨", h_arm=1.60, arm=0.42, yaw=radians(125), z0=1.40)
+    firebox(o, tag, -1.86, 0.56, M, radians(200), open=False, tubes=T)
+    return T
 
 
-def b_kamuro(tag):
-    """滝架: 雪橇排架 + 鞍座上的五根臼炮 (扇开 40°), 每根一根后撑; 桶 / 灯串 / 行灯柱 / 点火箱"""
-    o, tubes = [], []
-    for sx in (-1, 1):
-        o.append(add_box(f"{tag}_runner{sx}", (0.14, 2.5, 0.12), (sx * 1.65, 0.2, 0.06), mat=M["wood_d"]))
-    for y in (-0.8, 0.15, 0.85, 1.25):
-        o.append(add_box(f"{tag}_plank{int((y + 2) * 100)}", (3.7, 0.24, 0.06), (0, y, 0.15), mat=M["wood"]))
-    for i, x in enumerate((-1.4, -0.7, 0.0, 0.7, 1.4)):
-        az = radians(-20 + 10 * i)
-        base = Vector((x, 0.25, 0.48))
-        o.append(add_box(f"{tag}_saddle{i}", (0.56, 0.72, 0.28), (x, 0.25, 0.32), rot=(0, 0, az), mat=M["wood_d"]))
-        mz, md = mortar(o, f"{tag}_m{i}", base, radians(72), az, 0.20, 1.35, M["acc_kamuro"])
-        tubes.append(("kamuro", mz, md))
-        back = Vector((-sin(az), cos(az), 0))
-        timber(o, f"{tag}_prop{i}", base + back * 0.62 - Vector((0, 0, 0.3)), base + md * 0.85 - Vector((0, 0, 0.19)), 0.06, M["wood"])
-    bulbs(o, f"{tag}_str", (-1.8, -0.95, 0.26), (1.8, -0.95, 0.26), 11, M["acc_kamuro"])
-    post(o, tag, (2.1, 0.95), 2.7, "kamuro", TAGS.index("滝"), arm=0.4)
-    firebox(o, tag, -2.15, -0.5, radians(165))
-    barrel(o, f"{tag}_b1", 2.05, -0.8, 0.26, 0.52)
-    barrel(o, f"{tag}_b2", 1.7, -1.0, 0.22, 0.44)
-    return o, tubes
+# AR 红星带 · 五芒星架: 低矮的三辐轮毂上三根管, 后面一根立柱顶着鎏金五芒星 (园子入园键的标记)
+def b_reds(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "AR", M)
+    hex_plinth(o, tag, M, 1.02, 0.10, (0, 0.12))
+    o.append(add_cyl(f"{tag}_hub", 0.27, 0.20, (0, 0.11, 0.20), UP, M["iron"], 12))
+    o.append(add_torus(f"{tag}_hubR", 0.27, 0.014, (0, 0.11, 0.30), UP, M["gold"], ms=14, ns=4))
+    for i, t in enumerate(T):
+        b = t["breech"]
+        beam(o, f"{tag}_spoke{i}", (0, 0.11, 0.21), (b.x, b.y, 0.21), 0.08, 0.06, M["iron"], M, trim=("top+",))
+        sb = saddle(o, f"{tag}_s{i}", t, M, t=0.20)
+        o.append(add_box(f"{tag}_st{i}", (0.07, 0.07, max(0.04, sb.z - 0.24)), (sb.x, sb.y, (sb.z + 0.24) / 2), UP, t["side"], M["iron"]))
+    o.append(add_cyl(f"{tag}_starP", 0.04, 1.12, (0, 0.64, 0.56), UP, M["iron"], 8))
+    o.append(add_cyl(f"{tag}_starB", 0.10, 0.05, (0, 0.64, 1.12), (0, -1, 0), M["gold"], 12))
+    pentagram(o, tag + "_pg", M, "reds", center=(0, 0.64, 1.12), R=0.86, rod=0.026)
+    lamp_plate(o, tag, (1.22, 0.30), M, "reds", "红星", h_arm=1.48, arm=0.36, yaw=radians(125))
+    firebox(o, tag, 1.24, 0.48, M, radians(-150), open=False, tubes=T)
+    return T
 
 
-def b_yanagi(tag, azs):
-    """柳架: 前轴 (A 字架) 上挂八根细管的扇形长排架, 后栏; 前缘灯串; 行灯柱; 点火箱"""
-    o, tubes = [], []
-    for y in (-0.15, 0.95):
-        o.append(add_box(f"{tag}_rail{int((y + 2) * 100)}", (3.9, 0.14, 0.12), (0, y, 0.06), mat=M["wood_d"]))
-    for x in (-1.85, 0.0, 1.85):
-        o.append(add_box(f"{tag}_tie{int((x + 2) * 100)}", (0.14, 1.24, 0.08), (x, 0.4, 0.16), mat=M["wood"]))
-    for sx in (-1.75, 1.75):
-        timber(o, f"{tag}_legF{sx}", (sx, -0.55, 0.1), (sx, -0.15, 0.8), 0.08, M["wood"])
-        timber(o, f"{tag}_legB{sx}", (sx, 0.6, 0.1), (sx, -0.15, 0.8), 0.08, M["wood"])
-        o.append(add_box(f"{tag}_bp{sx}", (0.1, 0.1, 0.34), (sx, 0.82, 0.25), mat=M["wood_d"]))
-    o.append(add_box(f"{tag}_backRail", (3.9, 0.09, 0.07), (0, 0.82, 0.45), mat=M["wood"]))
-    o.append(cyl_between(f"{tag}_axle", (-1.95, -0.15, 0.8), (1.95, -0.15, 0.8), 0.035, M["iron"], verts=8))
-    for i, x in enumerate((1.4, 1.0, 0.6, 0.2, -0.2, -0.6, -1.0, -1.4)):
-        az = radians(azs[i]); piv = Vector((x, -0.15, 0.8)); d = fwd(radians(60), az)
-        o.append(add_box(f"{tag}_piv{i}", (0.13, 0.2, 0.16), (x, -0.15, 0.8), rot=(0, 0, az), mat=M["metal_d"]))
-        mz, md = mortar(o, f"{tag}_t{i}", piv - d * 0.16, radians(60), az, 0.085, 0.95, M["acc_yanagi"], slim=True)
-        tubes.append(("yanagi", mz, md))
-    bulbs(o, f"{tag}_str", (-1.9, -0.15, 0.22), (1.9, -0.15, 0.22), 13, M["acc_yanagi"])
-    post(o, tag, (2.2, 0.95), 2.5, "yanagi", TAGS.index("柳"), arm=0.42)
-    firebox(o, tag, -2.2, 0.8, radians(200))
-    return o, tubes
+# S 白闪排 · 烛台架: 后面一根细高的烛台柱, 横臂上三颗白焰球; 前面一只铁烛盘, 四根象牙「蜡」斜躺在盘上的鞍座里
+def b_wflash(o, tag, tubes_old, M):
+    T = mk_tubes(o, tag, tubes_old, "S", M)
+    o.append(add_cyl(f"{tag}_tray", 1.06, 0.045, (0, 0.14, 0.215), UP, M["iron"], 20, scale=(1, 0.36, 1)))
+    o.append(add_torus(f"{tag}_trayR", 1.06, 0.013, (0, 0.14, 0.238), UP, M["gold"], ms=24, ns=4, scale=(1, 0.36, 1)))
+    for x in (-0.86, 0.86):
+        for y in (-0.12, 0.40):
+            o.append(add_cyl(f"{tag}_leg{x}{y}", 0.018, 0.20, (x, y, 0.10), UP, M["iron"], 6))
+            o.append(add_sphere(f"{tag}_ft{x}{y}", 0.035, (x, y, 0.03), M["gold"], seg=8, ring_n=5))
+    for i, t in enumerate(T):
+        sb = saddle(o, f"{tag}_s{i}", t, M, t=0.20)
+        o.append(add_box(f"{tag}_st{i}", (0.07, 0.07, max(0.04, sb.z - 0.238)), (sb.x, sb.y, (sb.z + 0.238) / 2), UP, t["side"], M["iron"]))
+        o.append(add_sphere(f"{tag}_wax{i}", 0.05, tuple(t["breech"] - t["axis"] * 0.01), M["ivory"], seg=8, ring_n=5, scale=(1, 1, 0.5)))   # 蜡泪
+    sx, sy = 0, 0.66
+    o.append(add_cyl(f"{tag}_sb", 0.32, 0.14, (sx, sy, 0.07), UP, M["iron"], 12, r1=0.16))
+    o.append(add_cyl(f"{tag}_stem", 0.046, 1.80, (sx, sy, 1.04), UP, M["iron"], 10, r1=0.030))
+    for z in (0.62, 1.22, 1.80):
+        o.append(add_sphere(f"{tag}_kn{int(z * 100)}", 0.075, (sx, sy, z), M["gold"], seg=10, ring_n=6, scale=(1, 1, 0.8)))
+    o.append(cyl_between(f"{tag}_xarm", (-0.86, sy, 1.90), (0.86, sy, 1.90), 0.022, M["iron"], 8))
+    for sgn in (-1, 1):
+        o.append(add_torus(f"{tag}_curl{sgn}", 0.07, 0.014, (sgn * 0.90, sy, 1.86), (0, -1, 0), M["iron"], ms=12, ns=4, xdir=(1, 0, 0), a0=0.0 if sgn > 0 else pi, a1=pi if sgn > 0 else 2 * pi))
+        flame(o, f"{tag}_fl{sgn}", (sgn * 0.60, sy, 1.94), M, "wflash", 0.06)
+    flame(o, tag + "_fl0", (0, sy, 1.94), M, "wflash", 0.075)
+    lc = lantern(o, tag, (0.86, sy - 0.02, 1.80), M, r=0.09, h=0.18, drop=0.0, glass=M["role_wflash"])
+    plate(o, tag, (lc.x, lc.y, lc.z - 0.09 - 0.26 - 0.015), M, "白闪")
+    for sgn in (-1, 1):
+        o.append(cyl_between(f"{tag}_pl{sgn}", (lc.x + sgn * 0.07, lc.y, lc.z - 0.10), (lc.x + sgn * 0.07, lc.y, lc.z - 0.36), 0.005, M["iron"], 4))
+    firebox(o, tag, -1.24, 0.22, M, radians(160), open=False, tubes=T)
+    return T
 
 
-def b_brush(tag, azs):
-    """椰架: A 字木架 + 前轴上七管, 横撑灯串, 弹药箱 (金尖), 南瓜, 行灯柱, 点火箱"""
-    o, tubes = [], []
-    for sx in (-1.05, 1.05):
-        o.append(add_box(f"{tag}_runner{sx}", (0.14, 2.5, 0.1), (sx, 0.05, 0.05), mat=M["wood_d"]))
-    for k in range(5):
-        o.append(add_box(f"{tag}_plank{k}", (2.3, 0.2, 0.05), (0, -0.66 + k * 0.36, 0.125), mat=M["wood"]))
-    for sx in (-1.5, 1.5):
-        timber(o, f"{tag}_legF{sx}", (sx, -0.78, 0.15), (sx * 0.78, -0.1, 1.38), 0.07, M["wood"])
-        timber(o, f"{tag}_legB{sx}", (sx, 0.8, 0.15), (sx * 0.78, -0.1, 1.38), 0.07, M["wood"])
-    for sx in (-1.0, 1.0):
-        o.append(cyl_between(f"{tag}_brace{sx}", (sx * 0.5, -0.75, 0.62), (sx * 0.5, 0.77, 0.62), 0.03, M["iron"], verts=6))
-    o.append(cyl_between(f"{tag}_axle", (-1.55, -0.1, 1.38), (1.55, -0.1, 1.38), 0.04, M["iron"], verts=8))
-    for i, x in enumerate((1.35, 0.9, 0.45, 0.0, -0.45, -0.9, -1.35)):
-        az = radians(azs[i]); piv = Vector((x, -0.1, 1.38)); d = fwd(radians(52), az)
-        o.append(add_box(f"{tag}_piv{i}", (0.14, 0.2, 0.16), (x, -0.1, 1.38), rot=(0, 0, az), mat=M["metal_d"]))
-        mz, md = mortar(o, f"{tag}_t{i}", piv - d * 0.2, radians(52), az, 0.095, 1.1, M["acc_brush"], slim=True)
-        tubes.append(("brush", mz, md))
-    for k in range(4):
-        bx = -0.66 + 1.32 * (k + 0.5) / 4
-        o.append(cyl_between(f"{tag}_bw{k}", (-0.5, -0.75, 0.66), (bx, -0.75, 0.6), 0.006, M["iron"], verts=4))
-        o.append(add_sphere(f"{tag}_bulb{k}", 0.04, (bx, -0.75, 0.565), mat=M["warm"] if k % 2 == 0 else M["acc_brush"], seg=6, ring=4))
-    post(o, tag, (1.8, 0.95), 2.4, "brush", TAGS.index("椰"), arm=0.38)
-    firebox(o, tag, 1.15, 0.85, radians(-20))
-    crate(o, f"{tag}_crate", -1.15, 0.7, radians(8), M["acc_brush"])
-    pumpkin(o, tag, -0.45, 0.95, 0.15)
-    return o, tubes
+# F 噴筒 · 莲蓬喷口: 石板上一朵莲 (绒面花瓣 + 鎏金瓣缘), 莲蓬顶在 0.68 (喷口高 NOZZLE_Y, 不能动)
+def b_fan(o, tag, M):
+    o.append(add_cyl(f"{tag}_slab", 0.44, 0.10, (0, 0, 0.05), UP, M["stone"], 6, xdir=(1, 0.35, 0)))
+    o.append(add_torus(f"{tag}_rim", 0.43, 0.012, (0, 0, 0.095), UP, M["gold"], ms=6, ns=4, xdir=(1, 0.35, 0)))
+    for i in range(10):
+        a = 2 * pi * i / 10
+        rad = Vector((cos(a), sin(a), 0))
+        o.append(add_prism(f"{tag}_pt{i}", [(-0.015, -0.085), (0.12, -0.075), (0.23, 0), (0.12, 0.075), (-0.015, 0.085)], 0.012, tuple(rad * 0.17 + UP * 0.20), rad.cross(UP * 0.55 + rad * 0.84), rad, M["cloth"]))
+        o.append(add_sphere(f"{tag}_ptT{i}", 0.016, tuple(rad * 0.37 + UP * 0.325), M["gold"], seg=6, ring_n=4))
+    o.append(add_cyl(f"{tag}_pod", 0.17, 0.10, (0, 0, 0.47), UP, M["ivory"], 14, r1=0.14))
+    o.append(add_sphere(f"{tag}_podT", 0.14, (0, 0, 0.535), M["ivory"], seg=14, ring_n=5, scale=(1, 1, 0.47)))
+    o.append(add_cyl(f"{tag}_neck", 0.055, 0.085, (0, 0, 0.6375), UP, M["gold"], 12))
+    o.append(add_torus(f"{tag}_ring", 0.058, 0.014, (0, 0, 0.675), UP, M["role_ring"], ms=12, ns=4))
+    for k in range(6):
+        a = 2 * pi * k / 6
+        o.append(add_cyl(f"{tag}_hole{k}", 0.018, 0.012, (0.085 * cos(a), 0.085 * sin(a), 0.588), UP, M["velvet"], 8))
+    return []
 
 
-def b_srain(tag, azs):
-    """雨架: 轻木 X 字架 + 横杆上六根细管, 杆下挂七颗水滴 (天蓝), 行灯柱, 点火箱"""
-    o, tubes = [], []
-    for sx in (-1.55, 1.55):
-        timber(o, f"{tag}_xF{sx}", (sx, -0.6, 0.06), (sx, 0.1, 1.3), 0.05, M["wood_l"])
-        timber(o, f"{tag}_xB{sx}", (sx, 0.75, 0.06), (sx, 0.1, 1.3), 0.05, M["wood_l"])
-    o.append(cyl_between(f"{tag}_bar", (-1.7, 0.1, 1.3), (1.7, 0.1, 1.3), 0.03, M["wood_l"], verts=8))
-    for i, x in enumerate((1.25, 0.75, 0.25, -0.25, -0.75, -1.25)):
-        az = radians(azs[i]); piv = Vector((x, 0.1, 1.3)); d = fwd(radians(58), az)
-        mz, md = mortar(o, f"{tag}_t{i}", piv - d * 0.16, radians(58), az, 0.065, 0.9, M["acc_srain"], slim=True)
-        tubes.append(("srain", mz, md))
-    for k in range(7):
-        x = -1.5 + k * 0.5
-        o.append(cyl_between(f"{tag}_dropChain{k}", (x, 0.1, 1.3), (x, 0.1, 1.14), 0.006, M["iron"], verts=4))
-        o.append(add_cone(f"{tag}_drop{k}", 0.045, 0.13, (x, 0.1, 1.075), mat=M["acc_srain"], verts=8, rot=(pi, 0, 0)))
-    post(o, tag, (1.9, 0.85), 2.2, "srain", TAGS.index("雨"), arm=0.36)
-    firebox(o, tag, -1.8, 0.6, radians(200))
-    return o, tubes
-
-
-def b_reds(tag, azs):
-    """紅架: 木箱排架三管, 前角两盏红灯, 行灯柱, 点火箱"""
-    o, tubes = [], []
-    o.append(add_box(f"{tag}_box", (2.0, 1.15, 0.62), (0, 0.2, 0.31), mat=M["wood_d"]))
-    for y in (-0.38, 0.78):
-        for zz in (0.14, 0.34, 0.54):
-            o.append(add_box(f"{tag}_bd{int((y + 2) * 100)}{int(zz * 100)}", (2.04, 0.04, 0.15), (0, y, zz), mat=M["wood"]))
-    for sx in (-1.02, 1.02):
-        for zz in (0.14, 0.34, 0.54):
-            o.append(add_box(f"{tag}_bs{int((sx + 2) * 100)}{int(zz * 100)}", (0.04, 1.16, 0.15), (sx, 0.2, zz), mat=M["wood"]))
-    o.append(add_box(f"{tag}_lid", (2.08, 1.2, 0.05), (0, 0.2, 0.645), mat=M["wood"]))
-    for i, x in enumerate((0.68, 0.0, -0.68)):
-        tubes.append(("reds", *mortar(o, f"{tag}_t{i}", Vector((x, -0.02, 0.42)), radians(48), radians(azs[i]), 0.10, 0.95, M["acc_reds"], slim=True)))
-    for sx in (-0.9, 0.9):   # 前角: 铁杆挑一盏红灯
-        o.append(cyl_between(f"{tag}_rod{sx}", (sx, -0.5, 0.67), (sx, -0.5, 1.5), 0.014, M["iron"], verts=5))
-        lantern(o, f"{tag}_lan{sx}", (sx, -0.5, 1.5), 0.11, M["lan_reds"], drop=0.2)
-    post(o, tag, (1.35, 0.8), 2.0, "reds", TAGS.index("紅"), arm=0.36)
-    firebox(o, tag, -1.5, 0.2, radians(250))
-    return o, tubes
-
-
-def b_wflash(tag, azs):
-    """閃架: 木箱上四根短管, 后栏四颗白玻璃球 (闪星的样子), 行灯柱, 点火箱"""
-    o, tubes = [], []
-    o.append(add_box(f"{tag}_crate", (2.0, 0.95, 0.72), (0, 0.15, 0.36), mat=M["wood_d"]))
-    for zz in (0.16, 0.36, 0.56):
-        o.append(add_box(f"{tag}_slat{int(zz * 100)}", (2.04, 0.98, 0.14), (0, 0.15, zz), mat=M["wood"]))
-    for sx in (-1.0, 1.0):
-        for sy in (-0.32, 0.62):
-            o.append(add_box(f"{tag}_corner{int((sx + 2) * 100)}{int((sy + 2) * 100)}", (0.08, 0.08, 0.76), (sx, sy, 0.38), mat=M["iron"]))
-    for i, x in enumerate((0.72, 0.24, -0.24, -0.72)):
-        tubes.append(("wflash", *mortar(o, f"{tag}_t{i}", Vector((x, 0.1, 0.5)), radians(50), radians(azs[i]), 0.115, 0.75, M["acc_wflash"], slim=True)))
-    for sx in (-0.9, 0.9):
-        o.append(add_cyl(f"{tag}_rp{sx}", 0.022, 1.1, (sx, 0.62, 0.55), mat=M["iron"], verts=6))
-    o.append(cyl_between(f"{tag}_rbar", (-0.95, 0.62, 1.08), (0.95, 0.62, 1.08), 0.014, M["iron"], verts=5))
-    for k in range(4):
-        o.append(add_sphere(f"{tag}_globe{k}", 0.065, (-0.66 + k * 0.44, 0.62, 1.0), mat=M["warm"], seg=8, ring=5))
-    post(o, tag, (1.4, 0.6), 2.1, "wflash", TAGS.index("閃"), arm=0.36)
-    firebox(o, tag, -1.4, -0.15, radians(250))
-    return o, tubes
-
-
-def b_fan(tag):
-    """噴筒: 石板上的锥形喷泉筒"""
-    o = []
-    o.append(add_cyl(f"{tag}_slab", 0.44, 0.1, (0, 0, 0.05), mat=M["stone"], verts=6))
-    o.append(add_frustum(f"{tag}_body", 0.2, 0.07, 0.5, (0, 0, 0.35), mat=M["ivory"], verts=14))
-    o.append(add_torus(f"{tag}_band", 0.165, 0.014, (0, 0, 0.42), mat=M["brass"]))
-    o.append(add_cyl(f"{tag}_neck", 0.055, 0.08, (0, 0, 0.64), mat=M["metal_d"], verts=10))
-    o.append(add_torus(f"{tag}_ring", 0.058, 0.014, (0, 0, 0.675), mat=M["acc_kiku"]))
-    return o
-
-
-def b_geyser(tag):
-    """泉筒: 三脚架上的高喷筒"""
-    o = []
-    o.append(add_cyl(f"{tag}_slab", 0.4, 0.08, (0, 0, 0.04), mat=M["stone"], verts=6))
-    o.append(add_cyl(f"{tag}_tube", 0.125, 1.0, (0, 0, 0.6), mat=M["steel"], verts=12))
-    o.append(add_torus(f"{tag}_ring", 0.1, 0.02, (0, 0, 1.095), mat=M["acc_kamuro"]))
-    for zz in (0.42, 0.86):
-        o.append(add_torus(f"{tag}_band{int(zz * 100)}", 0.13, 0.016, (0, 0, zz), mat=M["metal_d"]))
-    o.append(add_torus(f"{tag}_brass", 0.13, 0.014, (0, 0, 0.96), mat=M["brass"]))
+# G 泉筒 · 香炉: 三足铁炉 (绒面炉身 + 鎏金炉沿), 炉里立一根象牙喷管, 管口 1.10 (NOZZLE_Y)
+def b_geyser(o, tag, M):
+    o.append(add_cyl(f"{tag}_slab", 0.40, 0.08, (0, 0, 0.04), UP, M["stone"], 6, xdir=(1, 0.35, 0)))
+    o.append(add_torus(f"{tag}_rim", 0.39, 0.012, (0, 0, 0.075), UP, M["gold"], ms=6, ns=4, xdir=(1, 0.35, 0)))
     for k in range(3):
-        a = k * 2 * pi / 3 + 0.5
-        o.append(cyl_between(f"{tag}_leg{k}", (0.34 * cos(a), 0.34 * sin(a), 0.08), (0.13 * cos(a), 0.13 * sin(a), 0.62), 0.02, M["iron"], verts=6))
-    o.append(add_torus(f"{tag}_collar", 0.135, 0.016, (0, 0, 0.62), mat=M["iron"]))
-    return o
+        a = 2 * pi * k / 3 + 0.5
+        o.append(cyl_between(f"{tag}_leg{k}", (0.32 * cos(a), 0.32 * sin(a), 0.08), (0.17 * cos(a), 0.17 * sin(a), 0.52), 0.022, M["iron"], 6))
+        o.append(add_sphere(f"{tag}_ft{k}", 0.04, (0.32 * cos(a), 0.32 * sin(a), 0.09), M["gold"], seg=8, ring_n=5))
+    o.append(add_cyl(f"{tag}_bowl", 0.17, 0.24, (0, 0, 0.60), UP, M["velvet"], 14, r1=0.27))
+    o.append(add_torus(f"{tag}_bowlR", 0.27, 0.018, (0, 0, 0.72), UP, M["gold"], ms=16, ns=4))
+    o.append(add_cyl(f"{tag}_bowlB", 0.24, 0.025, (0, 0, 0.725), UP, M["iron"], 14))
+    for sgn in (-1, 1):
+        o.append(add_torus(f"{tag}_ear{sgn}", 0.06, 0.012, (sgn * 0.29, 0, 0.66), (0, 1, 0), M["gold"], ms=10, ns=4, xdir=(1, 0, 0)))
+    o.append(add_cyl(f"{tag}_tube", 0.09, 0.37, (0, 0, 0.915), UP, M["tube"], 14))
+    for z in (0.78, 0.96):
+        o.append(add_torus(f"{tag}_bd{int(z * 100)}", 0.093, 0.010, (0, 0, z), UP, M["gold"], ms=14, ns=4))
+    o.append(add_cyl(f"{tag}_glow", 0.095, 0.045, (0, 0, 1.0775), UP, M["role_kamuro"], 14, caps=False))
+    o.append(add_torus(f"{tag}_ring", 0.093, 0.012, (0, 0, 1.098), UP, M["gold"], ms=14, ns=4))
+    return []
 
 
-def b_console(tag):
-    """点火台: 石础 + 木台身 + 斜面操作台 + 铜牌 + 红蘑菇钮; 侧面行灯柱 (名牌「花火」); 背沿灯串。正面 (-Y) 朝操作的人"""
-    o = []
+# C 点火台: 石础 + 绒面台身 + 铁包角 + 斜面操作台; 铭牌 (花名格「点火」) + 开盖红钮 + 推杆; 侧面挑臂灯
+def b_console(o, tag, M):
     a = radians(22)
     n = Vector((0, -sin(a), cos(a)))
-    o.append(add_box(f"{tag}_base", (0.86, 0.6, 0.12), (0, 0, 0.06), mat=M["stone"]))
-    o.append(add_box(f"{tag}_body", (0.7, 0.48, 0.9), (0, 0, 0.57), mat=M["wood_d"]))
+    o.append(add_box(f"{tag}_base", (0.86, 0.60, 0.12), (0, 0, 0.06), UP, (1, 0, 0), M["stone"]))
+    o.append(add_box(f"{tag}_body", (0.70, 0.48, 0.90), (0, 0, 0.57), UP, (1, 0, 0), M["velvet"]))
     for sx in (-0.31, 0.31):
-        o.append(add_box(f"{tag}_trim{sx}", (0.06, 0.5, 0.9), (sx, 0, 0.57), mat=M["wood"]))
-    o.append(add_box(f"{tag}_top", (0.78, 0.54, 0.06), (0, -0.02, 1.05), rot=(a, 0, 0), mat=M["wood"]))
-    pl = Vector((0, -0.02, 1.05)) + Vector((0, cos(a), sin(a))) * -0.08 + n * 0.037
-    o.append(add_box(f"{tag}_plate", (0.34, 0.24, 0.012), tuple(pl), rot=(a, 0, 0), mat=M["brass"]))
-    pb = Vector((0, -0.02, 1.05)) + Vector((0, cos(a), sin(a))) * 0.1 + n * 0.03
-    o.append(add_cyl(f"{tag}_btn", 0.075, 0.04, tuple(pb), rot=(a, 0, 0), mat=M["metal_d"], verts=12))
-    o.append(add_sphere(f"{tag}_cap", 0.085, tuple(pb + n * 0.035), mat=M["button"], seg=12, ring=6, scale=(1, 1, 0.7)))
-    post(o, tag, (0.74, 0.14), 2.0, "warm", TAGS.index("花火"), arm=0.36)
-    bulbs(o, f"{tag}_str", (-0.36, 0.2, 1.04), (0.36, 0.2, 1.04), 5, M["warm"])
-    return o
+        for sy in (-0.21, 0.21):
+            o.append(add_box(f"{tag}_cp{sx}{sy}", (0.05, 0.05, 0.92), (sx, sy, 0.57), UP, (1, 0, 0), M["iron"]))
+        o.append(cyl_between(f"{tag}_cl{sx}", (sx, -0.24, 1.03), (sx, 0.24, 1.03), 0.009, M["gold"], 6))
+    o.append(add_box(f"{tag}_top", (0.78, 0.54, 0.06), (0, -0.02, 1.05), n, (1, 0, 0), M["iron"]))
+    pl = Vector((0, -0.02, 1.05)) + Vector((0, cos(a), sin(a))) * -0.075 + n * 0.042
+    o.append(add_box(f"{tag}_plateF", (0.37, 0.27, 0.010), tuple(pl - n * 0.004), n, (1, 0, 0), M["gold"]))
+    vs = [(-0.16, -0.115, 0), (0.16, -0.115, 0), (0.16, 0.115, 0), (-0.16, 0.115, 0)]      # 铭牌面: 局部 x 横, 局部 y 沿斜面向上
+    cell = TAGS.index("点火")
+    me = bpy.data.meshes.new(f"{tag}_plate")
+    me.from_pydata(vs, [], [(0, 1, 2, 3)])
+    uv = me.uv_layers.new(name="UVMap")
+    for li, (u, v) in zip(me.polygons[0].loop_indices, [(0, 0), (1, 0), (1, 1), (0, 1)]):
+        uv.data[li].uv = ((cell + u) / len(TAGS), v)
+    me.materials.append(M["tag"])
+    pob = bpy.data.objects.new(f"{tag}_plate", me)
+    launcher_kit.col.objects.link(pob)
+    pob["tag_cell"] = cell
+    place(pob, pl + n * 0.003, n, (1, 0, 0))
+    o.append(pob)
+    pb = Vector((0, -0.02, 1.05)) + Vector((0, cos(a), sin(a))) * 0.16 + n * 0.03
+    o.append(add_cyl(f"{tag}_btn", 0.075, 0.04, tuple(pb), n, M["iron"], 12))
+    o.append(add_sphere(f"{tag}_cap", 0.085, tuple(pb + n * 0.035), M["red"], seg=12, ring_n=6, scale=(1, 1, 0.7)))
+    o.append(cyl_between(f"{tag}_lever", tuple(pb + Vector((0.20, 0, 0)) - n * 0.01), tuple(pb + Vector((0.26, 0, 0)) + Vector((0, 0.06, 0.14))), 0.013, M["iron"], 6))
+    lamp_plate(o, tag, (0.74, 0.14), M, "warm", "点火", h_arm=2.0, arm=0.38, yaw=radians(90))   # 挑臂朝本地 +X: 大门那座 = 朝北; 灯心在 (1.12, 0.14, 1.75)
+    for k in range(5):                                          # 斜面后沿上的一排指示灯 (第一版摆在台身顶面与斜面之间, 从外面看不见)
+        x = -0.30 + 0.15 * k
+        o.append(add_sphere(f"{tag}_b{k}", 0.03, (x, 0.215, 1.05 + tan(a) * (0.215 + 0.02) + 0.05), M["warm"], seg=8, ring_n=5))
+    return []
 
 
-def b_sitelamp(tag):
-    """场地灯柱: 4 米行灯柱 (清单里在灯心给一盏真实的点光)。返回 (部件, 灯心)"""
+# L 场地灯柱: 石础 + 铁柱 + 铁艺笼灯 (灯心 4.07: 清单里的点光直接用这个数) + 小顶
+def b_sitelamp(o, tag, M):
+    o.append(add_cyl(f"{tag}_base", 0.30, 0.40, (0, 0, 0.20), UP, M["stone"], 8))
+    o.append(add_torus(f"{tag}_brim", 0.30, 0.016, (0, 0, 0.39), UP, M["gold"], ms=10, ns=4))
+    o.append(add_cyl(f"{tag}_pole", 0.062, 3.82, (0, 0, 2.31), UP, M["iron"], 8, r1=0.046))
+    o.append(add_torus(f"{tag}_collar", 0.075, 0.014, (0, 0, 3.70), UP, M["gold"], ms=10, ns=4))
+    lantern(o, tag, (0, 0, 4.27), M, r=0.215, h=0.38, drop=0.0)
+    o.append(add_cone(f"{tag}_roof", 0.36, 0.20, (0, 0, 4.66), UP, M["iron"], 6))
+    o.append(add_sphere(f"{tag}_finial", 0.045, (0, 0, 4.80), M["gold"], seg=8, ring_n=5))
+    return []
+
+
+BUILDERS = {"K": b_kiku, "R": b_ring, "KA": b_kamuro, "H": b_brush, "Y": b_yanagi, "U": b_srain, "AR": b_reds, "S": b_wflash,
+            "F": b_fan, "G": b_geyser, "C": b_console, "L": b_sitelamp}
+HAS_TUBES = ("K", "R", "KA", "H", "Y", "U", "AR", "S")
+
+
+def build(key, azs=None, tag=None):
+    """建一个型号 (局部坐标), 返回 (部件, 管)。调用方负责把部件挂到摆位用的锚点上。
+    azs = 各管的方位角表 (两座柳架的表不同); tag = 零件名的前缀, 用单元 id (同型号两座的零件才不会重名)"""
     o = []
-    o.append(add_cyl(f"{tag}_base", 0.3, 0.4, (0, 0, 0.2), mat=M["stone"], verts=8))
-    o.append(add_cyl(f"{tag}_pole", 0.07, 4.0, (0, 0, 2.4), mat=M["wood_d"], verts=8))
-    o.append(add_torus(f"{tag}_collar", 0.085, 0.016, (0, 0, 3.7), mat=M["iron"]))
-    c = lantern(o, tag, (0, 0, 4.36), 0.24, M["paper"], drop=0.0)
-    o.append(add_cone(f"{tag}_roof", 0.34, 0.22, (0, 0, 4.66), mat=M["metal_d"], verts=8))
-    o.append(add_sphere(f"{tag}_finial", 0.04, (0, 0, 4.8), mat=M["warm"], seg=6, ring=4))
-    return o, []   # 灯心固定在 (0, 0, 4.07): 清单里的点光直接用这个数
+    tag = tag or key
+    if key in HAS_TUBES:
+        return o, BUILDERS[key](o, tag, tube_layout(key, azs), M)
+    return o, BUILDERS[key](o, tag, M)
 
 
 # ----------------------------------------------------------------- 场地 (东翼; 西翼整组镜像) ---
-# (型号, 构造函数, app x, app z, 朝向° (自北向东), 管的局部方位角表, 碰撞圆半径)
-SITE = [
-    ("K", b_kiku, 10.9, 104.0, 25, None, 2.05),
-    ("R", b_ring, 7.2, 108.0, 15, None, 0.75),
-    ("KA", b_kamuro, 9.5, 112.0, 10, None, 2.15),
-    ("H", b_brush, 9.0, 116.0, -1, [27, 18, 9, 0, -9, -18, -27], 1.9),
-    ("Y2", b_yanagi, 18.0, 110.0, -5, [35, 25, 15, 5, -5, -15, -25, -35], 2.25),
-    ("S", b_wflash, 21.0, 122.0, -15, [15, 5, -5, -15], 1.3),
-    ("Y1", b_yanagi, 12.0, 124.0, -6, [28, 20, 12, 4, -4, -12, -20, -28], 2.25),
-    ("U", b_srain, 15.0, 130.0, 1, [25, 15, 5, -5, -15, -25], 1.85),
-    ("A", b_reds, 9.5, 133.0, 0, [20, 0, -20], 1.3),
-]
+# (单元 id, 型号, app x, app z, 朝向° (自北向东))
+SITE = [("K", "K", 10.9, 104.0, 25), ("R", "R", 7.2, 108.0, 15), ("KA", "KA", 9.5, 112.0, 10), ("H", "H", 9.0, 116.0, -1), ("Y2", "Y", 18.0, 110.0, -5),
+        ("S", "S", 21.0, 122.0, -15), ("Y1", "Y", 12.0, 124.0, -6), ("U", "U", 15.0, 130.0, 1), ("A", "AR", 9.5, 133.0, 0)]   # (紅架的单元 id 沿用 v2.5 的 "A": 清单里每根管的 id = 单元 id + 花型角色 + 序号)
 FANS = [(5.5, 118.0), (10.5, 118.0), (15.5, 118.0), (20.5, 118.0)]          # 地面喷泉 (开场一排, 主路每侧 4 个)
-GEYSERS = [(6.2, 115.0), (-6.2, 128.0), (-6.2, 116.0)]                       # 地面金喷泉
+# 地面金喷泉: 只留大秀脚本 (fx/fw_show_jp.js) 用到的 3 个位置, 编号与所在那一侧一致。
+# v2.5 的表里混了负 x 的坐标又被镜像: 每侧 3 根里 2 根只隔 1 米 (z 115 / 116), 而且 geyser2_W 实际在东翼、geyser3_E 在西翼 (2026-12-01 评审发现)
+# v2.7: geyser1_E / geyser3_W 从 (±6.2, 115 / 116) 挪到 (±5.5, 114) —— 孔雀屏架 (±9, 116) 的碰撞圆半径 2.45m, 原位置离它 2.8–3.05m, 两颗圆只差 −10..+7cm
+GEYSERS = [("geyser1_E", 5.5, 114.0), ("geyser2_E", 6.2, 128.0), ("geyser3_W", -5.5, 114.0)]
 SITELAMPS = [(6.8, 100.5), (23.5, 127.5)]                                    # 场地灯柱 (每翼两根)
-# 点火台: 大门里侧 (正面朝东 = 朝主路) / 缠魂塔环廊。环廊是 3.34–5.6m 的窄环带 (走道 2.26m): 南侧正中有一条朝南的长椅 (看门口这场的位置),
-# 点火台放在长椅东侧、贴内侧栏杆 (半径 3.8m, 方位 68° = 南偏东), 操作面朝外 —— 人站在它和外侧栏杆之间按 F, 抬眼就是发射阵; 外侧留出 1.15m 的环路
-# (第一版摆在半径 4.2m 的正南方: 压在长椅前沿上, 还把环路挤得不足一人宽 —— 验收 D0 的真键走线 + 俯视图查出来的)
+# 点火台: 大门里侧 (正面朝东 = 朝主路) / 缠魂塔环廊。环廊是 3.34–5.6m 的窄环带: 放在长椅东侧、贴内侧栏杆 (半径 3.8m, 方位 68°), 操作面朝外, 外侧留出环路
 CONSOLES = [("gate", -3.2, 141.0, 0.0, 90), ("tower", 18.924, -26.976, 40.0, 158)]
-SMALL = {"F": "fan", "G": "geyser"}                                          # 小件的类型 (按 id 首字母)
+RADIUS_OVERRIDE = {"C": 0.55, "L": 0.35}      # 点火台 / 场地灯柱: 沿用 v2.5 的半径 (走线验收按它判)
+KIND_OF = {"F": "fan", "G": "geyser", "L": "lamp", "C": "console"}   # 清单 units[].kind (其余都是 "unit")
+BODY_H = 2.0                                  # 碰撞圆 = 玩家身体够得着的零件 (离地 2m 以内) 的最大水平伸出 + 3cm, 向上取到 5cm
+
+placed = []   # (uid, 型号, 锚点, 部件, 管, mirror, z0)
 
 
-def place(uid, builder, x, z_app, yaw_deg, azs, mirror, z0=0.0):
+def place_unit(uid, key, x, z_app, yaw_deg, mirror, z0=0.0):   # (不叫 place: 那是构件库里摆图元的函数名)
     psi = radians(yaw_deg)
     anchor = bpy.data.objects.new(f"GL_{uid}_anchor", None)
     col.objects.link(anchor)
     anchor.location = (x, -z_app, z0)
-    anchor.rotation_euler = (0.0, 0.0, pi - psi)   # 本地 -Y (炮口 / 正面) 转到发射方向
-    res = builder(f"GL_{uid}", azs) if azs is not None else builder(f"GL_{uid}")
-    parts, tubes = res if isinstance(res, tuple) else (res, [])
+    anchor.rotation_euler = (0.0, 0.0, pi - psi)   # 本地 -Y (炮口) 转到发射方向
+    parts, tubes = build(key, next((AZS[k] for k in (uid, uid.rsplit("_", 1)[0], key) if k in AZS), None), uid)   # 方位角表: 按 单元 id / 去掉翼号的 id / 型号 找
     for ob in parts:
         ob.parent = anchor
         if mirror:
             ob["gl_mirror"] = True
-    return anchor, tubes if isinstance(res, tuple) else []
+    placed.append((uid, key, anchor, parts, tubes, mirror, z0))
 
 
-placed = []   # (锚点, 管, mirror, 西翼时的锚点世界朝向不变 —— 镜像在合并时做)
 for side, mirror in (("E", False), ("W", True)):
-    for key, builder, x, z, yaw, azs, rad in SITE:
-        placed.append((f"{key}_{side}", *place(f"{key}_{side}", builder, x, z, yaw, azs, mirror), mirror, rad, "unit"))
+    for uid, key, x, z, yaw in SITE:
+        place_unit(f"{uid}_{side}", key, x, z, yaw, mirror)
     for i, (x, z) in enumerate(FANS):
-        placed.append((f"F{i + 1}_{side}", *place(f"F{i + 1}_{side}", b_fan, x, z, 0, None, mirror), mirror, SMALL["F"][1], "fan"))
-    for i, (x, z) in enumerate(GEYSERS):
-        placed.append((f"G{i + 1}_{side}", *place(f"G{i + 1}_{side}", b_geyser, x, z, 0, None, mirror), mirror, SMALL["G"][1], "geyser"))
+        place_unit(f"F{i + 1}_{side}", "F", x, z, 0, mirror)
     for i, (x, z) in enumerate(SITELAMPS):
-        placed.append((f"L{i + 1}_{side}", *place(f"L{i + 1}_{side}", b_sitelamp, x, z, 0, None, mirror), mirror, 0.35, "lamp"))
+        place_unit(f"L{i + 1}_{side}", "L", x, z, 0, mirror)
+for gid, x, z in GEYSERS:                                          # 金喷泉: 显式的世界坐标, 只摆一次、不镜像 (镜像会在合并时把 x 翻回另一侧)
+    place_unit(gid, "G", x, z, 0, False)
 for cid, x, z, y0, yaw in CONSOLES:
-    placed.append((f"C_{cid}", *place(f"C_{cid}", b_console, x, z, yaw, None, False, y0), False, 0.55, "console"))
+    place_unit(f"C_{cid}", "C", x, z, yaw, False, y0)
 
 bpy.context.view_layer.update()   # 父子变换要过一次依赖图, matrix_world 才是位姿后的值
 
-# ----------------------------------------------------------------- 管口清单 (app 坐标) ---
+
+# ----------------------------------------------------------------- 碰撞圆 ---
 def to_app(p, mirror):
     return [round(p.x * (-1 if mirror else 1), 4), round(p.z, 4), round(-p.y, 4)]
 
 
+radii = {}
+for uid, key, anchor, parts, tubes, mirror, z0 in placed:
+    if key in RADIUS_OVERRIDE:
+        radii[uid] = RADIUS_OVERRIDE[key]
+        continue
+    ax, ay, az = anchor.location
+    fp = 0.0
+    for ob in parts:
+        mw = ob.matrix_world
+        for v in ob.data.vertices:
+            w = mw @ v.co
+            if w.z - az < BODY_H:
+                fp = max(fp, hypot(w.x - ax, w.y - ay))
+    radii[uid] = round(int((fp + 0.03) / 0.05 + 0.99999) * 0.05, 2)   # 向上取到 5cm
+
+
+# ----------------------------------------------------------------- 自检 (建错就在这里停, 不带着错导出) ---
+dg = bpy.context.evaluated_depsgraph_get()
+EMISSIVE = ("LK_Role_", "LK_Warm", "LK_PumpFace", "LK_Red", "LK_Tag")
+problems = []
+n_checked = 0
+for uid, key, anchor, parts, tubes, mirror, z0 in placed:
+    if mirror:
+        continue                                               # 西翼是东翼的镜像, 只查东边
+    for ob in parts:
+        mat = ob.data.materials[0].name if ob.data.materials else ""
+        if not mat.startswith(EMISSIVE):
+            continue
+        me, mw = ob.data, ob.matrix_world
+        nm = mw.to_3x3()
+        samples = []                                           # 取样点 = 每个面按扇形三角化后各三角形的重心 + 面法线 (不用顶点、也不用面的重心:
+        for p in me.polygons:                                  #   灯玻璃的顶点压在顶盖和底圈的沿下, 羽眼花心的重心正中被瞳孔盖着 —— 都会误报)
+            vs_ = [me.vertices[i].co for i in p.vertices]
+            for i in range(1, len(vs_) - 1):
+                samples.append(((vs_[0] + vs_[i] + vs_[i + 1]) / 3, p.normal.copy()))
+        esc = 0
+        for c, nl in samples[:: max(1, (len(samples) + 39) // 40)][:40]:   # 自发光件: 从表面沿法线往外打短线, 一条都出不去了 = 整件被包住
+            n = (nm @ nl).normalized()
+            hit = sc.ray_cast(dg, mw @ c + n * 0.004, n, distance=0.12)   # 0.12m: 再远就不叫「被包住」, 只是前面有东西挡着 (孔雀屏正面最边上的羽眼前面 0.34m 是管子)
+            esc += not hit[0] or hit[4] == ob
+        n_checked += 1
+        if esc == 0:
+            problems.append(f"自发光件被完全包住: {ob.name} @ {uid}")
+    amw, arot = anchor.matrix_world, anchor.matrix_world.to_3x3()
+    for t in tubes:                                            # 开膛: 沿管轴从管口外向里打, 先碰到的该是膛里的弹或膛底, 不是盖子
+        hit = sc.ray_cast(dg, amw @ (t["muzzle"] + t["axis"] * 0.6), arot @ (-t["axis"]), distance=1.2)
+        name = hit[4].name.split(".")[0] if hit[0] else ""
+        if not (name.endswith("_shell") or "_bore" in name):
+            problems.append(f"管口不是开膛: {t['tag']} @ {uid} 命中 {name or 'nothing'}")
+        e = degrees(asin(t["axis"].z))
+        if abs(e - ELEV[key]) > 0.05:
+            problems.append(f"管仰角不对: {t['tag']} {e:.2f}° (应为 {ELEV[key]}°)")
+ct = [(uid, anchor.location.x * (-1 if mirror else 1), -anchor.location.y, radii[uid]) for uid, key, anchor, parts, tubes, mirror, z0 in placed]
+for i in range(len(ct)):
+    for j in range(i + 1, len(ct)):
+        a, b = ct[i], ct[j]
+        if a[0].startswith("C_") or b[0].startswith("C_"):
+            continue                                               # 点火台与它挑臂灯下的小圆本来就连着 (同 v2.5)
+        gap = hypot(a[1] - b[1], a[2] - b[2]) - a[3] - b[3]
+        if -0.12 < gap < 0:                                         # 两颗异径圆只重叠一点点 (<12cm): 推挤会把人从接缝里挤过去 (正间隙没事: 人的直径 0.76m 进不去)
+            problems.append(f"两颗碰撞圆小面积重叠: {a[0]} r{a[3]:.2f} – {b[0]} r{b[3]:.2f} 间隙 {gap:+.2f} m")
+print(f"GL_SELFCHECK emissive_parts {n_checked}  problems {len(problems)}", flush=True)
+for p in problems[:20]:
+    print("  GL_PROBLEM", p.replace("Hint: ", ""), flush=True)
+assert not problems, "自检没过 (见 GL_PROBLEM)"
+
+# ----------------------------------------------------------------- 管口清单 (app 坐标) ---
 tubes_out, units_out, circles, lights = [], [], [], []
-for uid, anchor, tubes, mirror, rad, kind in placed:
+for uid, key, anchor, parts, tubes, mirror, z0 in placed:
     mw = anchor.matrix_world
     rot = mw.to_3x3()
-    for k, (role, mz, md) in enumerate(tubes):
-        tubes_out.append({"id": f"{uid}_{role}{k}", "unit": uid, "role": role, "muzzle": to_app(mw @ mz, mirror), "axis": to_app((rot @ md).normalized(), mirror)})
-    cx, cy = mw.translation.x, mw.translation.y
-    units_out.append({"id": uid, "kind": kind, "x": round(cx * (-1 if mirror else 1), 3), "z": round(-cy, 3), "r": rad})
-    c = {"x": round(cx * (-1 if mirror else 1), 3), "z": round(-cy, 3), "r": rad}
+    for k, t in enumerate(tubes):
+        tubes_out.append({"id": f"{uid}_{t['role']}{k}", "unit": uid, "role": t["role"], "muzzle": to_app(mw @ t["muzzle"], mirror),
+                          "axis": to_app((rot @ t["axis"]).normalized(), mirror), "r": t["r"]})
+    cx, cy, cz = mw.translation.x, mw.translation.y, mw.translation.z
+    kind = KIND_OF.get(key, "unit")
+    sx = cx * (-1 if mirror else 1)
+    units_out.append({"id": uid, "kind": kind, "x": round(sx, 3), "z": round(-cy, 3), "r": radii[uid]})
+    c = {"x": round(sx, 3), "z": round(-cy, 3), "r": radii[uid]}
     band = uid.startswith("C_tower")
     if band:
         c["y0"], c["y1"] = 39.6, 42.2   # 环廊上的点火台: 只在脚底落在环廊这一层时才推挤 (同 colliders_tower.json 的高度带圆)
     circles.append(c)
-    if kind == "console":   # 点火台旁边那根行灯柱 (悬臂在本地 +X 一侧 1.1m 处): 一颗小圆
+    if kind == "console":   # 点火台旁边挑臂灯下吊着的名牌 (悬臂在本地 +X 一侧 1.1m 处): 一颗小圆
         pp = mw @ Vector((1.1, 0.14, 0))
         pc = {"x": round(pp.x, 3), "z": round(-pp.y, 3), "r": 0.2}
         if band:
             pc["y0"], pc["y1"] = 39.6, 42.2
         circles.append(pc)
-    if kind == "lamp":   # 场地灯柱: 灯心一盏暖光点光 (清单灯, 跟「园区清单灯」设置)
+        if uid == "C_gate":   # 大门点火台: 灯心一盏小光, 照得见红钮 (环廊本来有照明, 塔顶那座不另加灯)
+            lc = mw @ Vector((1.12, 0.14, 1.75))
+            lights.append({"x": round(lc.x, 3), "y": round(lc.z, 3), "z": round(-lc.y, 3), "color": "#FFE2B0", "intensity": 7, "distance": 8, "decay": 2,
+                           "tag": f"GL_{uid}", "key": "parkLampLight"})
+    if kind == "lamp":   # 场地灯柱: 灯心一盏暖光点光 (清单灯, 跟「园区清单灯」设置); 灯心在笼灯的玻璃中心
         lc = mw @ Vector((0, 0, 4.07))
         lights.append({"x": round(lc.x * (-1 if mirror else 1), 3), "y": round(lc.z, 3), "z": round(-lc.y, 3), "color": "#FFD9A8",
-                       "intensity": 55, "distance": 28, "decay": 2, "tag": f"GL_{uid}", "key": "parkLampLight"})   # 与大门门灯同量级 (第一版 26 cd 偏暗)
-    if kind == "console" and uid == "C_gate":   # 大门点火台: 行灯下一盏小光, 照得见红钮 (环廊本来有照明, 塔顶那座不另加灯)
-        lc = mw @ Vector((0.74 + 0.36, 0.14, 2.0 - 0.1 - 0.2 - 0.18))
-        lights.append({"x": round(lc.x, 3), "y": round(lc.z, 3), "z": round(-lc.y, 3), "color": "#FFE2B0", "intensity": 7, "distance": 8, "decay": 2,
-                       "tag": f"GL_{uid}", "key": "parkLampLight"})
+                       "intensity": 55, "distance": 28, "decay": 2, "tag": f"GL_{uid}", "key": "parkLampLight"})
 
 # ----------------------------------------------------------------- 按材质合并 (bpy.data 直合, 世界坐标; 西翼关于 x = 0 镜像 + 翻面序, 名牌 UV 同步翻转) ---
 groups, n_parts = {}, 0
-for ob in list(bpy.context.scene.objects):
-    if ob.type != "MESH":
-        continue
-    n_parts += 1
-    groups.setdefault(ob.data.materials[0].name if ob.data.materials else "NONE", []).append(ob)
-n_tri, bbox = 0, None
+for uid, key, anchor, parts, tubes, mirror, z0 in placed:
+    for ob in parts:
+        n_parts += 1
+        groups.setdefault(ob.data.materials[0].name if ob.data.materials else "NONE", []).append(ob)
+n_tri, per_mat = 0, {}
 for mat_name, obs in groups.items():
-    vs_all, fs_all, uv_all, sm_all, offset, has_uv = [], [], [], [], 0, False
+    vs_all, fs_all, uv_all, sm_all, has_uv = [], [], [], [], False
     for ob in obs:
         me, mw = ob.data, ob.matrix_world
         mir = bool(ob.get("gl_mirror"))
-        uvl = me.uv_layers.active
         cell = ob.get("tag_cell")
         base = len(vs_all)
         for v in me.vertices:
@@ -731,12 +583,7 @@ for mat_name, obs in groups.items():
             if mir:
                 w.x = -w.x
             vs_all.append((w.x, w.y, w.z))
-            if bbox is None:
-                bbox = [[w.x, w.y, w.z], [w.x, w.y, w.z]]
-            else:
-                for k in range(3):
-                    bbox[0][k] = min(bbox[0][k], w[k])
-                    bbox[1][k] = max(bbox[1][k], w[k])
+        uvl = me.uv_layers.active
         for poly in me.polygons:
             loops = list(poly.loop_indices)
             if mir:
@@ -747,7 +594,7 @@ for mat_name, obs in groups.items():
                 has_uv = True
                 for li in loops:
                     u, vv = me.uv_layers.active.data[li].uv
-                    uv_all.append((2 * cell + 1) / len(TAGS) - u if (mir and cell is not None) else u)
+                    uv_all.append((2 * cell + 1) / N_TAG - u if (mir and cell is not None) else u)
                     uv_all.append(vv)
     me_new = bpy.data.meshes.new(mat_name)
     me_new.from_pydata(vs_all, [], fs_all)
@@ -757,44 +604,48 @@ for mat_name, obs in groups.items():
         p.use_smooth = sm
     if has_uv:
         uvl = me_new.uv_layers.new(name="UVMap")
-        for i in range(len(fs_all) * 4 if False else len(uvl.data)):
+        for i in range(len(uvl.data)):
             uvl.data[i].uv = (uv_all[2 * i], uv_all[2 * i + 1])
-    for m in bpy.data.materials:
-        if m.name == mat_name:
-            me_new.materials.append(m)
-            break
+    me_new.materials.append(bpy.data.materials[mat_name])
     ob_new = bpy.data.objects.new(mat_name, me_new)
     col.objects.link(ob_new)
-    n_tri += sum(len(f) - 2 for f in fs_all)
-    print(f"  {mat_name}: verts={len(vs_all)} faces={len(fs_all)} parts={len(obs)}", flush=True)
+    t = sum(len(f) - 2 for f in fs_all)
+    n_tri += t
+    per_mat[mat_name] = (len(vs_all), len(fs_all), t, len(obs))
 merged = {ob for ob in bpy.context.scene.objects if ob.name in groups}   # 只留合并出来的网格 (按名字认: 合并网格以材质名命名)
 for ob in list(bpy.context.scene.objects):
     if ob not in merged:
-        bpy.data.objects.remove(ob, do_unlink=True)   # 原部件与锚点不进 glb (别按「有父级」判断: 先删锚点会清掉子件的父指针, 第一版就这样漏删了 1536 个零件)
+        bpy.data.objects.remove(ob, do_unlink=True)   # 原部件与锚点不进 glb (别按「有父级」判断: 先删锚点会清掉子件的父指针)
+for mat_name in sorted(per_mat, key=lambda k: -per_mat[k][2]):
+    v, f, t, n = per_mat[mat_name]
+    print(f"  {mat_name}: verts={v} faces={f} tris={t} parts={n}", flush=True)
 print(f"GL_PARTS {n_parts} -> {len(groups)} meshes, {n_tri} tris", flush=True)
+assert len(groups) <= 36 and n_tri <= 150000, f"预算: 网格 {len(groups)} (≤ 36) / 三角面 {n_tri} (≤ 150000)"
 
 # ----------------------------------------------------------------- 导出 + 清单 ---
+glb = HERE / "gate_launchers.glb"
 try:
-    bpy.ops.export_scene.gltf(filepath=str(DEST / "gate_launchers.glb"), export_format="GLB", export_apply=True)
+    bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB", export_apply=True)
 except (TypeError, RuntimeError):
-    bpy.ops.export_scene.gltf(filepath=str(DEST / "gate_launchers.glb"), export_format="GLB")
-print("GLB_EXPORTED", (DEST / "gate_launchers.glb").stat().st_size, "bytes", flush=True)
+    bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB")
+print("GLB_EXPORTED", glb.stat().st_size, "bytes", flush=True)
 
 manifest = {
     "version": 1,
     "note": "门口花火阵 (第二种塔顶大秀「和风·菊」的实体发射器, app 坐标; model/gate_launchers/gate_launchers.py 生成, 勿手改)。"
-            "tubes = 每根管的管口位置 muzzle [x, 高, z] 与管轴方向 axis (单位向量, 朝管口外); 游戏里弹沿管轴出膛、升到最高点炸。"
-            "units = 发射器单元 (r = 碰撞圆半径); circles = 碰撞圆 (缺省为无限高阻挡; 带 y0/y1 的只在脚底高度落在这一带内才推挤, 同 colliders_tower.json); "
+            "tubes = 每根管的管口位置 muzzle [x, 高, z]、管轴方向 axis (单位向量, 朝管口外) 与管口半径 r; 游戏里弹沿管轴出膛、升到最高点炸。"
+            "units = 发射器单元 (r = 碰撞圆半径); circles = 碰撞圆 (缺省为无限高阻挡; 带 y0/y1 的只在脚底高度落在这一带才推挤, 同 colliders_tower.json); "
             "emitters = 地面喷泉 / 金喷泉; consoles = 点火台 (y = 所在地面高); lights = 清单灯 (并入 colliders.json 的 lights)。"
             "西翼是东翼关于 x = 0 的镜像。",
     "units": units_out,
     "tubes": tubes_out,
     "emitters": [{"id": f"fan{i + 1}_{s}", "type": "fan", "x": (x if s == "E" else -x), "z": z} for s in ("W", "E") for i, (x, z) in enumerate(FANS)]
-                + [{"id": f"geyser{i + 1}_{s}", "type": "geyser", "x": (x if s == "E" else -x), "z": z} for s in ("W", "E") for i, (x, z) in enumerate(GEYSERS)],
+                + [{"id": gid, "type": "geyser", "x": x, "z": z} for gid, x, z in GEYSERS],
     "consoles": [{"id": cid, "x": x, "z": z, "y": y0} for cid, x, z, y0, yaw in CONSOLES],
     "lights": lights,
     "circles": circles,
+    "asset": {"meshes": len(groups), "tris": n_tri, "selfcheck": {"emissive_parts": n_checked, "problems": len(problems)}},   # 建资产时的自检结果 (scripts/verify_launchers.mjs 读)
 }
-(DEST / "colliders_gate_launchers.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-print("COLLIDERS_WRITTEN tubes", len(tubes_out), "units", len(units_out), "lights", len(lights), "circles", len(circles), flush=True)
-print("bbox app x", round(bbox[0][0], 2), round(bbox[1][0], 2), "y(高)", round(bbox[0][2], 2), round(bbox[1][2], 2), "z", round(-bbox[1][1], 2), round(-bbox[0][1], 2), flush=True)
+(HERE / "colliders_gate_launchers.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+print("COLLIDERS_WRITTEN tubes", len(tubes_out), "units", len(units_out), "emitters", len(manifest["emitters"]), "lights", len(lights), "circles", len(circles), flush=True)
+print("GL_RADII", " ".join(f"{uid}={radii[uid]:.2f}" for uid in ("K_E", "R_E", "KA_E", "H_E", "Y2_E", "S_E", "Y1_E", "U_E", "A_E", "F1_E", "geyser1_E")), flush=True)
