@@ -156,34 +156,26 @@ async function boot() {
     console.warn("[park] colliders.json 加载失败, 使用空碰撞");
   }
   window.__park = park;
-  // 门口花火阵 (烟花 v2.5, 和风大秀「菊」的实体发射器 + 两座点火台; 源头 model/gate_launchers, 同步成 gate_launchers.glb):
-  // 清单灯要赶在 setParkLights 之前并入, 碰撞圆要赶在下方 createPlayer 拷贝碰撞表之前并入 (环廊上点火台的那颗圆带 y0/y1: 只在环廊这一层挡人)
-  let gate = null;
+  // 烟花发射器清单 (烟花 v2.8, 2026-12-01 起全园一份; 源头 model/firework_launchers, 同步成 colliders_launchers.json):
+  //   门口花火阵 (和风大秀「菊」的实体发射器 + 两座点火台: tubes / units / circles / lights …) + 园内 7 座发射架 (launchers: F 点射 / 自动烟花 / 到顶礼花)
+  // 清单灯要赶在 setParkLights 之前并入, 碰撞圆要赶在下方 createPlayer 拷贝碰撞表之前并入 (环廊上点火台的那颗圆带 y0/y1: 只在环廊这一层挡人);
+  // 园内 7 座的碰撞圆 = 各座的 (x, z, r), 无限高阻挡 (同旧 colliders.json 的 6 颗与 salute_launcher.json 的 1 颗)
+  let fw = null;
   try {
-    gate = await (await fetch("/assets/models/colliders_gate_launchers.json")).json();
+    fw = await (await fetch("/assets/models/colliders_launchers.json")).json();
     if (park) {
-      park.lights = [...(park.lights ?? []), ...(gate.lights ?? [])];
-      park.circles = [...(park.circles ?? []), ...(gate.circles ?? [])];
-      park.gate = gate;
+      park.lights = [...(park.lights ?? []), ...(fw.lights ?? [])];
+      park.circles = [...(park.circles ?? []), ...(fw.circles ?? []), ...(fw.launchers ?? []).map((l) => ({ x: l.x, z: l.z, r: l.r }))];
+      park.launchers = fw.launchers ?? [];
+      park.gate = fw;   // 门口花火阵 (和风大秀按它的 tubes 排脚本; 园内的 launchers 挂在同一份清单上, 大秀不读)
     }
   } catch {
-    console.warn("[park] colliders_gate_launchers.json 加载失败, 门口没有花火阵, 和风大秀点不了");
+    console.warn("[park] colliders_launchers.json 加载失败: 门口没有花火阵 (和风大秀点不了), 园内发射架按兜底表");
   }
   // 园区清单灯 (墓园守墓灯等): 按 colliders.json 的 lights 定位, 再按持久化设置换算一次强度 (灯体已在 world 里建好)
   world.setParkLights(park?.lights);
   world.applySettings(settings.values);
-  // 第 7 座发射架 (过山车提升顶旁的垂柳塔, 地标礼花用; 独立小资产 salute_launcher.glb):
-  // 锚点须在 setLaunchers 之前并入, 碰撞圆须在下方 createPlayer 拷贝碰撞表之前并入
-  try {
-    const sl = await (await fetch("/assets/models/colliders_salute_launcher.json")).json();
-    if (park) {
-      park.launchers = [...(park.launchers ?? []), ...sl.launchers];
-      park.circles = [...(park.circles ?? []), ...sl.circles];
-    }
-  } catch {
-    console.warn("[park] colliders_salute_launcher.json 加载失败, 过山车顶无礼花发射架");
-  }
-  fireworks.setLaunchers(park?.launchers); // 地面 6 站 + 垂柳塔 { id, kind, x, z, dx, dz, mz }
+  fireworks.setLaunchers(park?.launchers); // 园内 7 座 { id, kind, x, z, dx, dz, mz, tubes … } (清单缺失时 fireworks 用兜底的 6 站)
 
   // 过山车碰撞表 (M3): 合并进 park (rects=盒墙 / circles=柱 / steps=台阶顶面由控制器接管)
   try {
@@ -226,14 +218,10 @@ async function boot() {
   const parkRoot = await loadGLB("/assets/models/park_env.glb", manager);
   hud.setLoadingProgress(0.6); // 铺路
   scene.add(parkRoot);
-  // 过山车提升顶旁的垂柳塔发射架 (第 7 座, 地标礼花): 小资产, 不等它; 加载失败只是少一件道具
-  loadGLB("/assets/models/salute_launcher.glb", manager)
+  // 烟花发射器 (烟花 v2.8: 门口花火阵 + 园内 7 座, 世界坐标)。小资产, 不等它; 加载失败只是看不见发射器 (清单在, 烟花照常放)
+  loadGLB("/assets/models/launchers.glb", manager)
     .then((root) => scene.add(root))
-    .catch(() => console.warn("[park] salute_launcher.glb 加载失败, 垂柳塔发射架不可见"));
-  // 门口花火阵 (v2.5): 实体发射器 90 根管 + 两座点火台, 世界坐标。也是小资产, 不等它; 加载失败只是看不见发射器 (清单在, 大秀照常放)
-  loadGLB("/assets/models/gate_launchers.glb", manager)
-    .then((root) => scene.add(root))
-    .catch(() => console.warn("[park] gate_launchers.glb 加载失败, 门口花火阵不可见"));
+    .catch(() => console.warn("[park] launchers.glb 加载失败, 烟花发射器不可见"));
   wind = createWind(parkRoot); // 风摆 (草/柳/松/枯梢) + 南瓜灯发光联动
   wind.applySettings(settings.values);
   updates.push(wind);

@@ -1,13 +1,20 @@
-// 门口花火阵验证 (烟花 v2.7, 2026-12-01 造型重做: 一种花型一个原型 · 象牙漆 + 鎏金线稿 · 靠自身微发光):
-//   A 清单与资产 (不开浏览器)  弹道契约 (90 根管与 v2.5 落盘时逐项逐序相同) / 清单计数 / 碰撞半径都是数 / 金喷泉编号 / 脚本里引用的发射器都在清单里 /
-//                             灯位不变 / model 与 public 两份一致 / glb 预算 (网格 ≤ 36、面 ≤ 15 万、不是金属) / 与园区其它碰撞体没有小面积重叠 / 建资产时的自检
+// 烟花发射器验证 (全园一份资产; 源头 model/firework_launchers):
+//   门口花火阵 (烟花 v2.7, 2026-12-01 造型重做: 一种花型一个原型 · 象牙漆 + 鎏金线稿 · 靠自身微发光) + 园内 7 座 (烟花 v2.8, 2026-12-01: 从 park_env.glb 搬出、
+//   改成真的烟花筒 —— 牡丹花坛排架 / 垂柳塔 / 椰芯转轮炮车, 管口对准各自的礼花炸点):
+//   A 清单与资产 (不开浏览器)  门口: 弹道契约 (90 根管与 v2.5 落盘时逐项逐序相同) / 清单计数 / 碰撞半径都是数 / 金喷泉编号 / 脚本里引用的发射器都在清单里 / 灯位不变 /
+//                             model 与 public 两份一致 / glb 预算 (网格 ≤ 36、面 ≤ 20 万、不是金属) / 与园区其它碰撞体没有小面积重叠 / 建资产时的自检
+//                             园内: 7 座的位置与型号 / 管数与管仰角 / 管口对准礼花炸点 (或园心) / 碰撞圆没有小面积重叠 / 旧发射器已从园区 glb 与碰撞表里移走
 //   B 游戏内                   载入 / 可见性 (你的设置下本体近黑占比、主路 25m 亮像素占比; 默认设置不过曝) / 识别色 (每种型号的花型色在画面里的像素数) /
-//                             开膛 (90 根管沿管轴打进去了) / 碰撞 (真实按键: 12 条走线都进不去) / 性能 (门口网格的 draw call 与三角面) / 不影响别的
-// 用法: GAME_URL=http://127.0.0.1:8765 node scripts/verify_launchers.mjs [输出目录]      ONLY=A,B 单段, 全跑约 2 分钟
-// 变异 (验证判据真的咬得住; 都不改仓库里的文件):
-//   MUT=oldmanifest  用 page.route 把清单换成 v2.5 的 (git show 39490c3:…): 地面喷泉没有碰撞 → 走线进得去
-//   MUT=oldglb       把 gate_launchers.glb 换成 v2.5 的: 本体近黑 82–99%、识别色 0、开膛 0
+//                             开膛 (115 根管沿管轴打进去了) / 碰撞 (真实按键: 门口 13 条 + 园内 7 条走线都进不去; 园内的碰撞圆 = 离地 2m 内零件的最大伸出) /
+//                             管口朝向与导演登记的三处炸点一致 / 性能 (发射器网格的 draw call 与三角面) / 不影响别的
+// 用法: GAME_URL=http://127.0.0.1:8765 node scripts/verify_launchers.mjs [输出目录]      ONLY=A,B 单段, 全跑约 3 分钟
+// 变异 (验证判据真的咬得住; 都不改仓库里的文件, 只用 page.route 拦下 dev 服务器吐出的那一份):
+//   MUT=oldmanifest  清单的门口部分换成 v2.5 的 (git show 39490c3:…): 地面喷泉没有碰撞 → 门口走线进得去
+//   MUT=oldglb       把发射器 glb 换成门口 v2.5 的 (合并网格叫 GL_*): 门口本体近黑 82–99%、识别色 0、开膛 0, 园内 7 座不见
 //   MUT=noemi        把新 glb 里结构材质 (管身 / 鎏金 / 铁艺 / 绒面 / 石材 …) 的微自发光归零, 只剩花型色与灯: 判「靠自身微发光」这条判据咬不咬得住
+//   MUT=shrinkr      清单里园内 7 座的碰撞圆半径减半: B4d 挂 (圆比零件的伸出小)
+//   MUT=nolaunchers  清单里去掉 launchers: 园内 7 座退回兜底表 (没有管、没有碰撞圆)
+//   MANIFEST=<路径>  静态段 (A) 改读另一份清单: 例如把某座的朝向改掉 → A10 / A10b 必须挂
 import { chromium } from "playwright";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -27,11 +34,29 @@ const check = (name, ok, detail = "") => {
 const J = (v) => JSON.stringify(v);
 const rd = (p) => readFileSync(p);
 const jl = (p) => JSON.parse(rd(p).toString("utf8"));
-const MODEL = "model/gate_launchers", PUB = "public/assets/models";
+const MODEL = "model/firework_launchers", PUB = "public/assets/models";
+// 园内 7 座的设计值 (model/firework_launchers/launchers.py 的 PARK_SITE): 位置 = 旧 colliders.json / salute_launcher.json 的原位
+const PARK = [
+  { id: "L1", kind: "A", x: 22, z: 22, n: 5, elev: 74, aim: "wheel" }, { id: "L2", kind: "A", x: 56, z: -30, n: 5, elev: 80, aim: "tower" },
+  { id: "L3", kind: "B", x: 43.5, z: 45, n: 1, elev: 78, aim: "center" }, { id: "L4", kind: "B", x: -55, z: -30, n: 1, elev: 78, aim: "center" },
+  { id: "L5", kind: "C", x: -30, z: 24, n: 6, elev: 78, aim: "center" }, { id: "L6", kind: "C", x: 11, z: 84, n: 6, elev: 78, aim: "center" },
+  { id: "L7", kind: "B", x: 46, z: -125, n: 1, elev: 80, aim: "coaster" },
+];
+const deg = (r) => (r * 180) / Math.PI;
+// 三处礼花炸点的水平位置 —— 与 src/fx/fw_director.js 同一算法 (游戏里的 B6b 再拿导演实际登记的炸点核对一遍)
+function saluteAnchors() {
+  const cl = jl(`${PUB}/roller_coaster_centerline.json`), S = cl.samples;
+  const ymax = Math.max(...S.map((s) => s.p[2]));
+  let i0 = S.findIndex((s) => s.p[2] >= ymax - 0.01), i1 = i0;
+  while (i1 + 1 < S.length && S[i1 + 1].p[2] >= ymax - 0.01) i1++;
+  const a = S[i0].p, b = S[i1].p, tn = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const tw = jl(`${PUB}/colliders_tower.json`);
+  return { wheel: [0, 18], tower: [tw.place.x + 16, tw.place.z], coaster: [(a[0] + b[0]) / 2 + ((b[0] - a[0]) / tn) * 16, -(a[1] + b[1]) / 2 - ((b[1] - a[1]) / tn) * 16], center: [0, 0] };
+}
 
 // ---------------------------------------------------------------------------------------------- A -- 清单与资产
 if (ONLY.has("A")) {
-  const m = jl(process.env.MANIFEST ?? `${MODEL}/colliders_gate_launchers.json`);   // MANIFEST=: 变异测试时指到另一份清单
+  const m = jl(process.env.MANIFEST ?? `${MODEL}/colliders_launchers.json`);   // MANIFEST=: 变异测试时指到另一份清单
   const fx = jl("scripts/fixtures/gate_tubes_v25.json").tubes;
   // A1 弹道契约
   const T = m.tubes ?? [];
@@ -78,20 +103,22 @@ if (ONLY.has("A")) {
   check("A6 清单灯: 4 根场地灯柱各 55 cd 在原位 (灯心高 4.07), 大门点火台的灯 7 cd", lampsOk, J(L));
   // A7 model 与 public 两份一致 (npm run assets:sync)
   const cmp = (f) => Buffer.compare(rd(`${MODEL}/${f}`), rd(`${PUB}/${f}`)) === 0;
-  check("A7 model/ 与 public/assets/models/ 里的 glb 和清单逐字节相同 (改了资产要 npm run assets:sync)", cmp("gate_launchers.glb") && cmp("colliders_gate_launchers.json"));
+  const cmpPark = (f) => Buffer.compare(rd(`model/park_env/${f}`), rd(`${PUB}/${f}`)) === 0;
+  check("A7 model/ 与 public/assets/models/ 里的 glb 和清单逐字节相同 (发射器的两件 + 园区的两件; 改了资产要 npm run assets:sync)",
+    cmp("launchers.glb") && cmp("colliders_launchers.json") && cmpPark("park_env.glb") && cmpPark("colliders.json"));
   // A8 glb 预算
-  const glb = rd(`${PUB}/gate_launchers.glb`);
+  const glb = rd(`${PUB}/launchers.glb`);
   const jsonLen = glb.readUInt32LE(12);
   const js = JSON.parse(glb.subarray(20, 20 + jsonLen).toString("utf8"));
   const tris = js.meshes.reduce((s, me) => s + me.primitives.reduce((t, p) => t + js.accessors[p.indices].count / 3, 0), 0);
   const mats = js.materials.map((q) => q.name);
   const metal = js.materials.filter((q) => (q.pbrMetallicRoughness?.metallicFactor ?? 1) > 0.5).map((q) => q.name);
   const want = m.asset ?? {};
-  check("A8 glb 预算: 网格数 ≤ 36 (v2.5 是 36)、三角面 ≤ 15 万、材质都是 LK_ 且金属度 ≤ 0.5 (夜园没有环境贴图)、只有一张贴图 (名牌图集)",
-    js.meshes.length <= 36 && tris <= 150000 && mats.length === js.meshes.length && mats.every((n) => n.startsWith("LK_")) && metal.length === 0 && (js.images ?? []).length === 1,
+  check("A8 glb 预算: 网格数 ≤ 36、三角面 ≤ 20 万 (门口 v2.7 是 13.9 万, 园内 7 座约 4.3 万)、材质都是 LK_ 且金属度 ≤ 0.5 (夜园没有环境贴图)、只有一张贴图 (名牌图集)",
+    js.meshes.length <= 36 && tris <= 200000 && mats.length === js.meshes.length && mats.every((n) => n.startsWith("LK_")) && metal.length === 0 && (js.images ?? []).length === 1,
     `${js.meshes.length} 网格 / ${mats.length} 材质 / ${Math.round(tris)} 面 / ${(js.images ?? []).length} 张贴图 / 金属材质 [${metal}]`);
-  check("A8b 清单记着建资产时的自检: 网格数 / 面数与 glb 对得上, 自检 0 问题 (开膛、管仰角、自发光件没被包住、碰撞圆没有小面积重叠)",
-    want.meshes === js.meshes.length && want.tris === Math.round(tris) && want.selfcheck?.problems === 0 && want.selfcheck?.emissive_parts >= 150, J(want));
+  check("A8b 清单记着建资产时的自检: 网格数 / 面数与 glb 对得上, 自检 0 问题 (开膛、管仰角、自发光件没被包住、碰撞圆没有小面积重叠), 自发光件 ≥ 300 个 (门口 189 + 园内 129)",
+    want.meshes === js.meshes.length && want.tris === Math.round(tris) && want.selfcheck?.problems === 0 && want.selfcheck?.emissive_parts >= 300, J(want));
   // A9 门口的碰撞圆与园区别的碰撞体没有小面积重叠 (异径圆只重叠一点点时, 推挤会把人从接缝里挤过去)
   const park = jl(`${PUB}/colliders.json`);
   const others = [
@@ -111,6 +138,72 @@ if (ONLY.has("A")) {
   check("A9 门口 37 颗碰撞圆与园区的圆 / 盒 (不含可站顶面与环廊高度带) 没有 0–12cm 的小面积重叠", smallOverlap.length === 0,
     `离得近 (<0.6m) 的 ${near.length} 对, 重叠的 [${J(smallOverlap.slice(0, 6))}]`);
   console.log(`      碰撞圆与园区碰撞体离得近的对 (全部): ${J(near.slice(0, 12))}`);
+
+  // ---------------------------------------------------------------------------------------------- 园内 7 座 --
+  const Ls = m.launchers ?? [];
+  const AN = saluteAnchors();
+  const at = (id, i) => Ls.find((l) => l.id === id)?.tubes?.[i];
+  // A10 位置 / 型号 / 管数 / 管仰角 / 同座各管平行
+  const rows = PARK.map((p) => {
+    const l = Ls.find((q) => q.id === p.id);
+    if (!l) return `${p.id} 缺`;
+    const T = l.tubes ?? [];
+    const el = T.map((t) => deg(Math.asin(t.axis[1])));
+    const az0 = Math.atan2(T[0]?.axis[0] ?? 0, T[0]?.axis[2] ?? 0);
+    const bad = [];
+    if (Math.hypot(l.x - p.x, l.z - p.z) > 0.01) bad.push(`位置 (${l.x},${l.z})`);
+    if (l.kind !== p.kind) bad.push(`型号 ${l.kind}`);
+    if (T.length !== p.n) bad.push(`管数 ${T.length}`);
+    if (el.some((e) => Math.abs(e - p.elev) > 0.05)) bad.push(`仰角 ${el.map((e) => e.toFixed(2))}`);
+    for (const t of T) {
+      const n = Math.hypot(...t.axis);
+      if (Math.abs(n - 1) > 0.002 || !(t.r > 0)) bad.push(`${t.id} 轴向不是单位向量 (${n.toFixed(4)}) 或缺管口半径`);
+      if (Math.abs(Math.atan2(t.axis[0], t.axis[2]) - az0) > 0.002) bad.push(`${t.id} 与同座的管不平行`);
+      if (Math.hypot(t.muzzle[0] - l.x, t.muzzle[2] - l.z) > l.r) bad.push(`${t.id} 管口在碰撞圆外`);
+      if (Math.abs(t.muzzle[1] - l.mz) > (p.kind === "C" ? 0.06 : 0.01)) bad.push(`${t.id} 管口高 ${t.muzzle[1]} 离 mz ${l.mz} 太远`);   // 转轮的 6 根管口高差 ±4cm
+      if (t.id !== `${p.id}_${t.role}${T.indexOf(t)}`) bad.push(`${t.id} 编号`);
+    }
+    // 管口朝向 = 从座心指向礼花炸点 (没有炸点的指向园心), 夹角 < 0.05°; 水平分量是单位向量
+    const [tx, tz] = AN[p.aim], dx = tx - l.x, dz = tz - l.z, dn = Math.hypot(dx, dz), hn = Math.hypot(l.dx, l.dz);
+    const ang = deg(Math.acos(Math.max(-1, Math.min(1, (l.dx * dx + l.dz * dz) / (dn * hn || 1)))));
+    if (Math.abs(hn - 1) > 0.001) bad.push(`dx/dz 不是单位向量 (${hn.toFixed(4)})`);
+    return `${p.id}${p.kind} ${T.length} 管 ${el[0]?.toFixed(1)}° 管口高 ${l.mz} r${l.r} 朝 ${p.aim} 偏 ${ang.toFixed(3)}°${bad.length ? " ✗ " + bad.join("; ") : ""}`;
+  });
+  check("A10 园内 7 座 (L1–L7): 位置与型号同旧表、管数 5/5/1/1/6/6/1、管仰角 L1 74° / L2 80° / L3–L6 78° / L7 80°、同座各管平行、每根管带管口半径且管口在碰撞圆内、管口高与 mz 一致",
+    Ls.length === 7 && rows.every((r) => !r.includes("✗")), rows.join(" | "));
+  const aimOff = PARK.map((p, i) => [p.id, +rows[i].match(/偏 ([\d.]+)°/)?.[1]]).filter((q) => !(q[1] < 0.05));
+  check("A10b 园内 7 座的管口朝向: L1 → 摩天轮顶炸点 (0, 18)、L2 → 缠魂塔顶炸点 (塔轴正东 16 m)、L7 → 过山车顶炸点 (中心线现算)、其余朝园心, 夹角 < 0.05°",
+    Ls.length === 7 && aimOff.length === 0, `偏得过多的 [${J(aimOff)}]`);
+  // A10c 园内 25 根管的管口契约: 与 v2.8 落盘时的表 (scripts/fixtures/park_tubes_v28.json) 逐项逐序相同 —— 造型怎么改都行, 管口 / 管轴动了就是改了弹道
+  const fxP = jl("scripts/fixtures/park_tubes_v28.json").launchers ?? [];
+  const pickP = (l) => JSON.stringify({ id: l.id, kind: l.kind, type: l.type, x: l.x, z: l.z, dx: l.dx, dz: l.dz, mz: l.mz, elev: l.elev,
+    tubes: (l.tubes ?? []).map((t) => ({ id: t.id, role: t.role, muzzle: t.muzzle, axis: t.axis, r: t.r })) });
+  const diffP = PARK.map((p, i) => [p.id, fxP[i]?.id, pickP(Ls[i] ?? {}) === pickP(fxP[i] ?? {})]).filter((q) => q[1] !== q[0] || !q[2]);
+  check("A10c 园内 25 根管的管口契约: 各座的座心 / 朝向 / 管口高 / 管仰角与每根管的 编号 / 花型 / 管口 / 轴向 / 管口半径, 与 v2.8 落盘时的表 (scripts/fixtures/park_tubes_v28.json) 逐项逐序相同",
+    Ls.length === 7 && fxP.length === 7 && diffP.length === 0, `不一致 [${J(diffP)}]`);
+  // A9b 园内 7 颗碰撞圆与园区的圆 / 盒没有 0–12cm 的小面积重叠 (L3 旁的长椅是大面积重叠: 两颗圆连成一片, 没有接缝)
+  const nearP = [];
+  for (const l of Ls) {
+    const c = { x: l.x, z: l.z, r: l.r };
+    for (const o of others) {
+      const d = o.kind === "c" ? Math.hypot(c.x - o.x, c.z - o.z) - o.r : Math.hypot(Math.max(0, Math.abs(c.x - o.x) - o.hw), Math.max(0, Math.abs(c.z - o.z) - o.hd));
+      const gap = d - c.r;
+      if (gap < 0.6) nearP.push([l.id, c.r, o.kind, o.x, o.z, o.r ?? `${o.hw}x${o.hd}`, +gap.toFixed(2)]);
+    }
+  }
+  const smallP = nearP.filter((q) => q[6] < 0 && q[6] > -0.12);
+  check("A9b 园内 7 颗碰撞圆与园区的圆 / 盒 (不含可站顶面与环廊高度带) 没有 0–12cm 的小面积重叠", Ls.length === 7 && smallP.length === 0,
+    `离得近 (<0.6m) 的 ${nearP.length} 对, 小面积重叠 [${J(smallP)}]`);
+  console.log(`      园内碰撞圆与园区碰撞体离得近的对: ${J(nearP.slice(0, 10))}`);
+  // A11 旧发射器已从园区资产里移走: 4 个只有发射器在用的材质网格不在了, 碰撞表里没有旧的 6 颗圆与 launchers 键
+  const pg = rd(`${PUB}/park_env.glb`);
+  const pjs = JSON.parse(pg.subarray(20, 20 + pg.readUInt32LE(12)).toString("utf8"));
+  const pmats = pjs.meshes.map((q) => q.name);
+  const stale = ["PE_PE_EmitGreenSoft", "PE_PE_EmitOrangeSoft", "PE_PE_Steel", "PE_PE_WoodDark"].filter((n) => pmats.includes(n));
+  const oldC = PARK.filter((p) => p.id !== "L7" && park.circles.some((c) => c.x === p.x && c.z === p.z)).map((p) => p.id);
+  check("A11 旧发射器已从园区资产移走: 园区 glb 里没有只有发射器在用的 4 个材质网格 (PE_Steel / PE_EmitOrangeSoft / PE_EmitGreenSoft / PE_WoodDark), colliders.json 里没有旧的 6 颗发射器圆、也没有 launchers 键",
+    stale.length === 0 && oldC.length === 0 && !("launchers" in park), `残留材质网格 [${stale}], 残留圆 [${oldC}]`);
+  console.log(`      园区 glb: ${pjs.meshes.length} 网格; colliders.json: ${park.circles.length} 圆 / ${park.rects.length} 盒 / ${park.pois.length} 打卡点`);
 }
 
 // ---------------------------------------------------------------------------------------------- 共用 (游戏内)
@@ -121,9 +214,23 @@ async function openPage(settings) {
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const pg = await ctx.newPage();
   const git = (p) => { const r = spawnSync("git", ["show", `39490c3:${p}`], { maxBuffer: 64 << 20 }); if (r.status !== 0) throw new Error(String(r.stderr)); return r.stdout; };
-  if (MUT === "oldmanifest") await pg.route("**/assets/models/colliders_gate_launchers.json", (rt) => rt.fulfill({ status: 200, contentType: "application/json", body: git("model/gate_launchers/colliders_gate_launchers.json") }));
-  if (MUT === "oldglb") await pg.route("**/assets/models/gate_launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: git("model/gate_launchers/gate_launchers.glb") }));
-  if (MUT === "noemi") await pg.route("**/assets/models/gate_launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: noemi(rd(`${PUB}/gate_launchers.glb`)) }));
+  // 变异都不改仓库里的文件, 只拦下 dev 服务器吐给页面的那一份:
+  //   oldmanifest  清单的门口部分换成 v2.5 的 (园内的 launchers 仍是新的): 地面喷泉没有碰撞 → 门口走线进得去
+  //   oldglb       发射器 glb 换成门口 v2.5 的 (只有门口、旧造型): 门口本体近黑 82–99%、识别色 0、开膛 0; 园内 7 座整个不见
+  //   noemi        新 glb 里结构材质 (管身 / 鎏金 / 铁艺 / 绒面 / 石材 …) 的微自发光归零, 只剩花型色与灯: 门口与园内的本体一起回到近黑
+  //   shrinkr      清单里园内 7 座的碰撞圆半径减半 → B4d 挂 (圆比零件的伸出小); 走线 B4c 仍停在清单的半径上 —— 它验「碰撞与清单一致」, 「清单与几何一致」归 B4d
+  //   nolaunchers  清单里去掉 launchers → 园内 7 座退回兜底表 (没有管、没有碰撞圆)
+  const cur = jl(`${PUB}/colliders_launchers.json`);
+  const mutManifest = () => {
+    const mm = JSON.parse(JSON.stringify(cur));
+    if (MUT === "oldmanifest") Object.assign(mm, JSON.parse(git("model/gate_launchers/colliders_gate_launchers.json").toString("utf8")), { launchers: cur.launchers });
+    if (MUT === "shrinkr") for (const l of mm.launchers ?? []) l.r = +(l.r * 0.5).toFixed(2);
+    if (MUT === "nolaunchers") delete mm.launchers;
+    return mm;
+  };
+  if (["oldmanifest", "shrinkr", "nolaunchers"].includes(MUT)) await pg.route("**/assets/models/colliders_launchers.json", (rt) => rt.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mutManifest()) }));
+  if (MUT === "oldglb") await pg.route("**/assets/models/launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: git("model/gate_launchers/gate_launchers.glb") }));
+  if (MUT === "noemi") await pg.route("**/assets/models/launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: noemi(rd(`${PUB}/launchers.glb`)) }));
   pg.on("console", (msg) => { if (msg.type() === "error" && !msg.text().includes("favicon")) errors.push(msg.text()); });
   pg.on("pageerror", (e) => errors.push(String(e)));
   await pg.goto(BASE_URL, { waitUntil: "domcontentloaded" });
@@ -192,12 +299,24 @@ async function rig(pg) {
         const on = await meas(); for (const o of meshes) o.visible = false; const off = await meas(); for (const o of meshes) o.visible = true;
         return { on, off, dCalls: on.calls - off.calls, dTris: on.tris - off.tris, meshes: meshes.length };
       },
-      bore(tubes) {     // 90 根管: 从管口外 0.6m 沿管轴往里打, 先碰到的必须是膛 (深色内壁 / 膛里的弹 = LK_Velvet), 不是管壁或盖子
+      reach(lid) {      // 园内一座的碰撞圆该多大: 发射器网格 (LK_*) 里离座心 3m 内、离地 2m 以下的顶点, 水平伸出最大值
+        const L = window.__game.fireworks.getLaunchers().find((l) => l.id === lid);
+        if (!L) return NaN;                                          // 清单里没有这一座 (退回了兜底表): 让 B4d 判挂, 不抛
+        let fp = 0;
+        g.scene.traverse((o) => {
+          if (!o.isMesh || !/^LK_/.test(o.name)) return;
+          const P = o.geometry.attributes.position;
+          for (let i = 0; i < P.count; i++) { const d = Math.hypot(P.getX(i) - L.x, P.getZ(i) - L.z); if (P.getY(i) < 2.0 && d < 3.0) fp = Math.max(fp, d); }   // 门口的网格也在同一个 LK_ 里: 只算这座 3m 内的
+        });
+        return fp;
+      },
+      bore(tubes) {     // 每根管: 从管口外 0.6m 沿管轴往里打, 先碰到的必须是膛 (深色内壁 / 膛里的弹 = LK_Velvet), 不是管壁或盖子
         if (!T) return { error: "no three" };
         const rc = new T.Raycaster(), meshes = []; g.scene.updateMatrixWorld(true);
         g.scene.traverse((o) => { if (o.isMesh && /^LK_/.test(o.name)) meshes.push(o); });
         let ok = 0; const bad = [];
         for (const t of tubes) {
+          if (!t) { bad.push(["(这座没有管)", null]); continue; }            // 清单缺了 launchers → 退回兜底表 (没有 tubes)
           const ax = new T.Vector3(...t.axis);
           rc.set(new T.Vector3(...t.muzzle).addScaledVector(ax, 0.6), ax.multiplyScalar(-1)); rc.far = 1.2;
           const h = rc.intersectObjects(meshes, false)[0];
@@ -301,6 +420,15 @@ if (ONLY.has("B")) {
   // 每种型号各自的「主路机位」: 站在主路上 (x ≈ 1.8) 朝它看, 7–20m —— 手调, 视线不穿过别的型号 (从主路中段一眼看过去, 银柳架被孔雀屏挡着, 云棚架与五芒星架在画面外)
   const ROADSIDE = { K: [1.8, 1.65, 108.5], R: [1.8, 1.65, 112.6], KA: [1.8, 1.65, 117.4], H: [1.8, 1.65, 120.6], Y2: [1.8, 1.65, 104.4],
     S: [1.8, 1.65, 116.6], Y1: [1.8, 1.65, 119.6], U: [1.8, 1.65, 124.4], A: [1.8, 1.65, 138.4] };
+  // 园内 7 座的机位: 站在「玩家来的那一侧」(launchers.py 的 PARK_SITE 注释); 近景 3.6 m (排架 / 炮车) 或 4.2 m (塔: 管口高 3.95 m), 中景 8 m
+  const CLOSE_P = {
+    L1: [[21.3, 1.65, 18.3], [22.0, 1.2, 22.0], 50], L2: [[53.6, 1.65, -27.4], [56.0, 1.2, -30.0], 50], L3: [[40.1, 1.65, 42.5], [43.5, 2.2, 45.0], 50],
+    L4: [[-55.0, 1.65, -34.2], [-55.0, 2.2, -30.0], 50], L5: [[-30.0, 1.65, 28.0], [-30.0, 1.1, 24.0], 50], L6: [[7.0, 1.65, 84.0], [11.0, 1.1, 84.0], 50],
+    L7: [[46.0, 1.65, -120.8], [46.0, 2.2, -125.0], 50],
+  };
+  const MID_P = { L1: [15.9, 1.65, 16.8], L3: [37.1, 1.65, 40.2], L5: [-30.0, 1.65, 32.0] };   // 每种型号一个 (L2 / L4 / L7 同型)
+  const TY_P = { A: 1.2, B: 2.2, C: 1.1 };
+  const ROLE_P = { A: "LK_Role_peonyIn", B: "LK_Role_willow", C: "LK_Role_crossette" };
   // 识别色判据 (1600×900, 数的是「这一座的花型色材质、亮度 ≥ 60」的像素): 自然范围 —— 阵内中景 754–3837 px、主路机位 326–2734 px (2026-12-01 实测);
   // v2.5 的资产是 0。判据取各段最小值的四成左右
   const ROLE_CLOSE_MIN = +(process.env.ROLE_CLOSE_MIN ?? 300), ROLE_ROAD_MIN = +(process.env.ROLE_ROAD_MIN ?? 120);
@@ -309,12 +437,13 @@ if (ONLY.has("B")) {
   await rig(page);
   // B0 载入
   const b0 = await page.evaluate(() => {
-    const g = window.__game, gl = window.__park?.gate ?? null;
+    const g = window.__game, gl = window.__park?.gate ?? null, L = g.fireworks.getLaunchers();
     return { tubes: gl?.tubes?.length ?? 0, units: gl?.units?.length ?? 0, circles: gl?.circles?.length ?? 0, lk: window.__vl.lk().length, gl: window.__vl.gl().length,
-      asset: gl?.asset ?? null, launchers: g.fireworks.getLaunchers().length, parkLights: window.__park?.lights?.length ?? 0 };
+      asset: gl?.asset ?? null, launchers: L.length, ids: L.map((l) => l.id).join(), parkTubes: L.reduce((s, l) => s + (l.tubes?.length ?? 0), 0), withTubes: L.filter((l) => l.tubes?.length).length,
+      parkCircles: L.filter((l) => window.__park.circles.some((c) => c.x === l.x && c.z === l.z && c.r === l.r)).length, parkLights: window.__park?.lights?.length ?? 0 };
   });
-  check("B0 门口花火阵载入了: 清单 90 根管 / 35 单元 / 37 圆; 场景里是 24 个 LK_ 网格 (v2.5 的 GL_ 网格一个不剩); 不进 F 点射的发射架表 (仍是 7 座)",
-    b0.tubes === 90 && b0.units === 35 && b0.circles === 37 && b0.lk === 24 && b0.gl === 0 && b0.launchers === 7, J(b0));
+  check("B0 发射器载入了: 门口清单 90 根管 / 35 单元 / 37 圆, 场景里 LK_ 网格数 = 清单记的 (28 个; v2.5 的 GL_ 网格一个不剩); 园内 7 座都在 F 点射的发射架表里、都带管 (共 25 根) 与自己的碰撞圆",
+    b0.tubes === 90 && b0.units === 35 && b0.circles === 37 && b0.lk === 28 && b0.lk === b0.asset?.meshes && b0.gl === 0 && b0.launchers === 7 && b0.withTubes === 7 && b0.parkTubes === 25 && b0.parkCircles === 7, J(b0));
   // B1 可见性 (用户设置)
   const close = {};
   for (const [k, [p, t, f]] of Object.entries(CLOSE)) close[k] = await shot(page, `b1_${k}_close`, p, t, f, RULE_BODY);
@@ -331,6 +460,15 @@ if (ONLY.has("B")) {
   await rig(pd);
   const roadD = await shot(pd, "b1_default_road_east", ...OVER.road, RULE_BODY);
   check("B1c 默认设置下主路 25m 看东翼: 结构件本体近白 (≥230) 像素 ≤ 2%", (roadD.ge230Pct ?? 100) <= 2, fmt(roadD));
+  // B1d 园内 7 座 (烟花 v2.8): 你的设置下近景看得见, 默认设置不过曝。机位站在「玩家来的那一侧」, 3.6 m (排架 / 炮车) 或 4.2 m (塔: 管口高 3.95 m)
+  const closeP = {};
+  for (const [k, [p, t, f]] of Object.entries(CLOSE_P)) closeP[k] = { user: await shot(page, `b1d_${k}_close`, p, t, f, RULE_BODY) };
+  for (const [k, [p, t, f]] of Object.entries(CLOSE_P)) closeP[k].def = await shot(pd, `b1d_${k}_default`, p, t, f, RULE_BODY);
+  const worstP = Math.max(...Object.values(closeP).map((s) => s.user.lt12Pct ?? 100));
+  const whiteP = Math.max(...Object.values(closeP).map((s) => s.def.ge230Pct ?? 100));
+  check("B1d 你的设置下园内 7 座近景看得见: 结构件本体的近黑像素各 ≤ 35% (改前的 6 座并 in park_env.glb, 掩膜量不了; 评审实测是全图近黑 63–75%、只剩自发光小件)", worstP <= 35,
+    Object.entries(closeP).map(([k, s]) => `${k} ${fmt(s.user)}`).join(" | "));
+  check("B1e 默认设置下园内 7 座近景不过曝: 结构件本体近白 (≥230) 像素各 ≤ 2%", whiteP <= 2, Object.entries(closeP).map(([k, s]) => `${k} 近白 ${s.def.ge230Pct}% / ≥24 ${s.def.ge24Pct}%`).join(" | "));
   await pd.context().close();
   // B2 识别色: 每种型号的花型色 (管身色带 + 唇下发光箍 + 灯玻璃 + 母题件高亮) 在画面里占多少像素
   const units = await page.evaluate(() => window.__park.gate.units.filter((u) => u.kind === "unit" && u.id.endsWith("_E")).map((u) => ({ id: u.id, x: u.x, z: u.z, r: u.r })));
@@ -349,9 +487,23 @@ if (ONLY.has("B")) {
   console.log(`      识别色亮的像素 (中景 8–9m / 主路机位): ${Object.entries(rec).map(([k, q]) => `${k} ${q.close}/${q.road} (${q.dist}m)`).join("  ")}`);
   check(`B2 识别色: 9 种型号各自的花型色 (管身色带 + 唇下发光箍 + 花型色的灯玻璃 + 母题件高亮) 在阵内的中景里各 ≥ ${ROLE_CLOSE_MIN} px、站在主路上看各 ≥ ${ROLE_ROAD_MIN} px (v2.5 的识别色是管口端面上的细环: 10m 外短轴只有 1–12 px)`,
     cMin >= ROLE_CLOSE_MIN && rMin >= ROLE_ROAD_MIN && Object.keys(rec).length === 9, `最少 ${cMin} / ${rMin} px, ${Object.keys(rec).length} 种`);
+  // B2b 园内三型的识别色 (管身色带 + 唇下发光箍 + 花型色的灯玻璃 + 母题件高亮: 牡丹橙 / 垂柳暖金 / 椰芯磷光绿 —— 跟各自花型的色系)
+  // 判据 (2026-12-01 实测的自然范围: 近景 3.6–4.2m 6537–10607 px、中景 8m 1080–1461 px) 取各段最小值的四成: 近景 ≥ ROLE_P_CLOSE_MIN (缺省 2600) px、中景 ≥ ROLE_P_MID_MIN (缺省 430) px
+  const P_CLOSE_MIN = +(process.env.ROLE_P_CLOSE_MIN ?? 2600), P_MID_MIN = +(process.env.ROLE_P_MID_MIN ?? 430);
+  const recP = {};
+  for (const [k, [p, t, f]] of Object.entries(CLOSE_P)) {
+    const u = PARK.find((q) => q.id === k);
+    const ruleC = `(name, x, y, z) => (${J([ROLE_P[u.kind]])}.includes(name) && Math.hypot(x - ${u.x}, z - ${u.z}) < 2.9 && y < 4.6) ? 3 : 0`;
+    recP[k] = { close: (await shot(page, `b2b_${k}_close`, p, t, f, ruleC, 3)).ge60 ?? 0 };
+    if (MID_P[k]) recP[k].mid = (await shot(page, `b2b_${k}_mid`, MID_P[k], [u.x, TY_P[u.kind], u.z], 55, ruleC, 3)).ge60 ?? 0;
+  }
+  const pcMin = Math.min(...Object.values(recP).map((q) => q.close)), pmMin = Math.min(...Object.values(recP).map((q) => q.mid ?? Infinity));
+  console.log(`      园内识别色亮的像素 (近景 3.6–4.2m / 中景 8m): ${Object.entries(recP).map(([k, q]) => `${k} ${q.close}/${q.mid ?? "-"}`).join("  ")}`);
+  check(`B2b 园内三型的识别色 (牡丹橙 / 垂柳暖金 / 椰芯磷光绿: 管身色带 + 唇下发光箍 + 灯玻璃 + 母题件高亮) 在近景里各 ≥ ${P_CLOSE_MIN} px、中景 (8m, 每型一座) 各 ≥ ${P_MID_MIN} px`,
+    pcMin >= P_CLOSE_MIN && pmMin >= P_MID_MIN && Object.keys(recP).length === 7, `最少 ${pcMin} / ${pmMin} px, ${Object.keys(recP).length} 座`);
   // B3 开膛
-  const bore = await page.evaluate(() => window.__vl.bore(window.__park.gate.tubes));
-  check("B3 开膛: 90 根管沿管轴从管口往里打, 先碰到的都是膛 (v2.5 的管口是封死的圆盖)", bore.ok === 90 && !bore.error, bore.error ?? `开膛 ${bore.ok}/${bore.n}${bore.bad.length ? ", 不对: " + J(bore.bad.slice(0, 4)) : ""}`);
+  const bore = await page.evaluate(() => window.__vl.bore([...window.__park.gate.tubes, ...window.__game.fireworks.getLaunchers().flatMap((l) => l.tubes ?? [])]));
+  check("B3 开膛: 115 根管 (门口 90 + 园内 25) 沿管轴从管口往里打, 先碰到的都是膛 (v2.5 的管口是封死的圆盖; 旧园内 6 座也是封盖)", bore.ok === 115 && !bore.error, bore.error ?? `开膛 ${bore.ok}/${bore.n}${bore.bad.length ? ", 不对: " + J(bore.bad.slice(0, 4)) : ""}`);
   // B4 碰撞: 真实按键 ( homing 朝目标走; 圆形排斥件会让直着走的人滑向一侧绕过去 —— 判据用全程离圆心的最小距离)
   const R = Object.fromEntries((await page.evaluate(() => window.__park.gate.units)).map((u) => [u.id, u.r]));
   const WALKS = [   // [单元, 起点 (x, z), 目标 (x, z)] —— 型号: 从草坪一侧朝圆心走; 小件: 从主路穿过去
@@ -392,11 +544,43 @@ if (ONLY.has("B")) {
   const roadPath = await walkTo([0.0, 140.0], [0.0, 96.0], 13000);
   const roadEnd = roadPath[roadPath.length - 1];
   check("B4b 主路还是通的: 从大门口 (0, 140) 沿主路走到 (0, 96), 终点离目标 ≤ 1.5m (碰撞圆变大没有吃掉路面)", Math.hypot(roadEnd[0], roadEnd[1] - 96) <= 1.5, `终点 (${roadEnd[0].toFixed(2)}, ${roadEnd[1].toFixed(2)})`);
+  // B4c 园内 7 座 (烟花 v2.8: 碰撞圆 0.95–1.25 → 1.70–2.20 m): 真实按键, 从空着的一侧朝座心走
+  const WALKS_P = [["L1", [22.0, 27.0], [22.0, 22.0]], ["L2", [56.0, -34.5], [56.0, -30.0]], ["L3", [47.5, 45.0], [43.5, 45.0]], ["L4", [-50.5, -30.0], [-55.0, -30.0]],
+    ["L5", [-28.5, 29.0], [-30.0, 24.0]], ["L6", [6.0, 84.0], [11.0, 84.0]], ["L7", [46.0, -120.5], [46.0, -125.0]]];
+  const parkL = await page.evaluate(() => window.__game.fireworks.getLaunchers());
+  const walkP = [];
+  for (const [id, s, t] of WALKS_P) {
+    const path = await walkTo(s, t, 3200);
+    let len = 0;
+    for (let i = 1; i < path.length; i++) len += Math.min(Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]), 0.3);
+    const u = parkL.find((q) => q.id === id);
+    if (!u) { walkP.push({ id, r: "-", minD: NaN, need: NaN, len: 0, ok: false }); continue; }
+    const minD = Math.min(...path.map((q) => Math.hypot(q[0] - u.x, q[1] - u.z)));
+    const need = Number(u.r) + 0.38;
+    walkP.push({ id, r: u.r, minD: +minD.toFixed(2), need: +need.toFixed(2), len: +len.toFixed(1), ok: Number.isFinite(need) && minD >= need - 0.05 && len >= 1.0 });
+  }
+  check("B4c 园内 7 座的碰撞 (真实按键): 7 条走线都进不去 —— 全程离座心的最小距离 ≥ 半径 + 0.38 − 0.05, 而且确实走了 (≥ 1m)",
+    walkP.every((q) => q.ok), walkP.map((q) => `${q.id} ${q.minD}/${q.need}${q.ok ? "" : " ✗"}`).join("  "));
+  // B4d 碰撞圆 = 离地 2m 以内零件的最大水平伸出 + 3cm (向上取到 5cm): 按场景里的发射器网格现算, 清单里的 r 既不漏伸出去的零件、也不多圈
+  const reach = await page.evaluate((ids) => ids.map((id) => { const l = window.__game.fireworks.getLaunchers().find((q) => q.id === id); return l ? [id, l.r, window.__vl.reach(id)] : [id, null, null]; }), PARK.map((p) => p.id));
+  check("B4d 园内 7 座的碰撞圆半径 = 离地 2m 以内零件的最大水平伸出 + 3cm (向上取到 5cm), 与场景里的网格现算的一致",
+    reach.every(([, r, fp]) => r >= fp + 0.03 - 1e-6 && r < fp + 0.08), reach.map(([id, r, fp]) => `${id} r${r} 伸出 ${Number.isFinite(fp) ? fp.toFixed(2) : "-"}`).join("  "));
   // B5 性能
   await page.evaluate(() => { window.__vl.freeze(true); window.__vl.cam([-1.5, 1.65, 126.0], [12.0, 1.3, 114.0], 72); });
   const perf = await page.evaluate(() => window.__vl.perf(40));
-  check("B5 性能: 主路看东翼时门口网格占的 draw call ≤ 36 (v2.5 是 34–37)、三角面 ≤ 15 万", perf.dCalls <= 36 && perf.dCalls > 0 && perf.dTris <= 150000,
+  check("B5 性能: 主路看东翼时发射器网格占的 draw call ≤ 36 (v2.5 是 34–37)、三角面 ≤ 20 万", perf.dCalls <= 36 && perf.dCalls > 0 && perf.dTris <= 200000,
     `draw call +${perf.dCalls.toFixed(1)} (可见 ${perf.on.calls.toFixed(0)} / 藏起来 ${perf.off.calls.toFixed(0)}), 三角面 +${Math.round(perf.dTris)}`);
+  // B6b 三处到顶礼花的发射架 (导演登记的: 塔顶 ← L2、摩天轮顶 ← L1、过山车顶 ← L7): 管口方位与「座心 → 炸点」的夹角
+  const az = await page.evaluate(() => {
+    const g = window.__game, L = g.fireworks.getLaunchers(), out = [];
+    for (const a of g.fwDirector.anchors) {
+      const l = L[a.lid], t = l?.tubes?.[0], hn = t ? Math.hypot(t.axis[0], t.axis[2]) : 0, dn = l ? Math.hypot(a.x - l.x, a.z - l.z) : NaN;
+      out.push([a.id, l?.id ?? null, t ? +(Math.acos(Math.max(-1, Math.min(1, (t.axis[0] * (a.x - l.x) + t.axis[2] * (a.z - l.z)) / (hn * dn)))) * 180 / Math.PI).toFixed(3) : null]);
+    }
+    return out;
+  });
+  check("B6b 三处到顶礼花的发射架 (导演在游戏里登记的: 塔顶 ← L2、摩天轮顶 ← L1、过山车顶 ← L7) 管口方位与「座心 → 炸点」的夹角各 < 0.05°",
+    az.length === 3 && az.every((q) => ["L2", "L1", "L7"].includes(q[1]) && q[2] !== null && q[2] < 0.05), J(az));
   // B6 不影响别的
   const pv = await page.evaluate(() => { const r = window.__game.fwShowJp.preview({ center: 0, pitch: 0 }), P = r.plan; return { cues: P.length, emitNull: P.filter((c) => c.emit === null).length, emit: P.filter((c) => c.emit).length, shells: P.length - P.filter((c) => c.emit).length }; });
   check("B6 不影响别的: 和风大秀按新清单排得出 1037 项 (1024 发 + 13 个地面发射器), 没有找不到的发射器; 清单灯并进来后全园 10 盏", pv.cues === 1037 && pv.emitNull === 0 && pv.emit === 13 && b0.parkLights === 10, J(pv) + ` 灯 ${b0.parkLights}`);

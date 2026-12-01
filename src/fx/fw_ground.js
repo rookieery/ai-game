@@ -57,7 +57,7 @@ export const GROUND_DEFAULTS = {
   // 烟: 升速 (米/秒) / 阻尼 / 漂移 (米/秒, x 东 / z 南) / 没被照到的灰色 / 被火光照亮的琥珀色 (线性)
   smoke: { rise: 0.62, drag: 0.9, wind: [1.0, 0.15], gray: [0.013, 0.013, 0.014], amber: [0.24, 0.105, 0.008], alpha: 0.34 },
 };
-// 清单里的地面发射器的管口高 (model/gate_launchers/gate_launchers.py: b_fan 噴筒 / b_geyser 泉筒)
+// 清单里的地面发射器的管口高 (model/firework_launchers/launchers.py: b_fan 噴筒 / b_geyser 泉筒)
 export const NOZZLE_Y = { fan: 0.68, geyser: 1.10 };
 // 发射器的包络: 起势 (0.45 秒内长满) / 收尾 (最后 0.8 秒稀下去); 出束频率 = rate × k × (0.3 + 0.7 × env)
 export function groundEnvelope(age, rem) {

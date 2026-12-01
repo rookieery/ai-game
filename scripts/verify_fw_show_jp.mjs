@@ -10,7 +10,7 @@
 //   F 声音       站在点火台旁整场录音: 峰值不削波, 墙的时段比点火前响
 // 用法: GAME_URL=http://127.0.0.1:8767 node scripts/verify_fw_show_jp.mjs [输出目录]   (需 dev 服务器在跑, 且跑过 npm run assets:sync)
 //       ONLY=A,B,C,D,E,F 单段重跑 (B 与 C 的实放部分依附于 A 的那一场), 约 16 分钟。帧率那几项对机器上别的负载敏感 (同 verify_fw_show)
-//       MUT=oldglb 把门口发射器的 glb 换成 v2.5 的 (合并网格叫 GL_*): D1 (24 个 LK_ 网格) 必须挂 —— 烟花 v2.7 (2026-12-01) 改了合并网格的命名, 用它验证这条判据咬得住
+//       MUT=oldglb 把门口发射器的 glb 换成 v2.5 的 (合并网格叫 GL_*): D1 (28 个 LK_ 网格, 烟花 v2.7 时是 24 个) 必须挂 —— 烟花 v2.7 (2026-12-01) 改了合并网格的命名, 用它验证这条判据咬得住
 import { chromium } from "playwright";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -40,7 +40,7 @@ async function openPage(ctxOpts, hideHud) {
   if (process.env.MUT === "oldglb") {   // 变异测试: 门口发射器的 glb 换成 v2.5 的 (不动仓库 —— 拦下 dev 服务器吐出的那一个请求)
     const r = spawnSync("git", ["show", "39490c3:model/gate_launchers/gate_launchers.glb"], { maxBuffer: 64 << 20 });
     if (r.status !== 0) throw new Error(String(r.stderr));
-    await pg.route("**/assets/models/gate_launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: r.stdout }));
+    await pg.route("**/assets/models/launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: r.stdout }));   // 烟花 v2.8 起发射器全园一份 (launchers.glb)
   }
   await pg.goto(BASE_URL, { waitUntil: "domcontentloaded" });
   await pg.waitForFunction(() => { const b = document.getElementById("enter-btn"); return b && !b.disabled; }, { timeout: 120000 });
@@ -457,13 +457,13 @@ if (ONLY.has("D")) {
     minG >= 0.86 && minG < 1.15 && g2.moved >= 1.2 && Math.min(...posts.map((q) => minD(g2.path, q))) >= 0.5 && minT >= 0.86 && minT < 1.15 && Math.abs(t1.y - 40) < 0.5 &&
     t3.moved > 1.0 && Math.abs(t3.y - 40) < 0.5 && t2.deg < thD - 28 && Math.abs(t2.y - 40) < 0.5 && t2.r > 4.2 && t2.r < 5.6 && minArc >= 0.5,
     `大门: 朝西走 ${g1.moved}m, 全程离点火台中心最近 ${minG.toFixed(2)}m (碰撞圆 0.55 + 玩家半径), 南侧对照走了 ${g2.moved}m; 塔顶: 从外侧朝里走 ${t1.moved}m, 离点火台中心最近 ${minT.toFixed(2)}m (脚高 ${t1.y}), 东边 33° 的对照朝里走了 ${t3.moved}m, 沿环路走到方位 ${t2.deg.toFixed(0)}° 半径 ${t2.r}m, 一路离点火台 / 行灯柱最近 ${minArc.toFixed(2)}m`);
-  const models = await pw.evaluate(() => {   // 烟花 v2.7 起合并网格以材质名 LK_* 命名 (24 个); 清单的 asset.meshes 记着建资产时的数目
+  const models = await pw.evaluate(() => {   // 烟花 v2.7 起合并网格以材质名 LK_* 命名 (门口 24 个; v2.8 起园内 7 座并进同一份资产, 共 28 个); 清单的 asset.meshes 记着建资产时的数目
     const n = { lk: 0, gl: 0, want: window.__park?.gate?.asset?.meshes ?? 0 };
     window.__game.scene.traverse((o) => { if (!o.isMesh) return; if (/^LK_/.test(o.name)) n.lk++; if (/^GL_/.test(o.name)) n.gl++; });
     return n;
   });
-  check("D1 发射器模型已加载 (24 个按材质合并的 LK_ 网格, 数目与清单记的一致; 九种发射器 + 喷泉筒 / 泉筒 / 点火台 / 场地灯柱; 旧版 GL_ 网格一个不剩)",
-    models.lk === 24 && models.lk === models.want && models.gl === 0, `${models.lk} 个 LK_ 网格 (清单记 ${models.want}), ${models.gl} 个旧版 GL_ 网格`);
+  check("D1 发射器模型已加载 (28 个按材质合并的 LK_ 网格 = 门口 24 + 园内三型 4, 数目与清单记的一致; 九种发射器 + 喷泉筒 / 泉筒 / 点火台 / 场地灯柱 + 园内 7 座; 旧版 GL_ 网格一个不剩)",
+    models.lk === 28 && models.lk === models.want && models.gl === 0, `${models.lk} 个 LK_ 网格 (清单记 ${models.want}), ${models.gl} 个旧版 GL_ 网格`);
   await pw.context().close();
   // 4K@150% 整场, 密度 200%: 站在发射阵里 (主路 z=131) 抬头 35° —— 画面里条带最多、管口最近的机位
   const p4 = await openPage({ viewport: { width: 2560, height: 1271 }, deviceScaleFactor: 1.5 }, true);

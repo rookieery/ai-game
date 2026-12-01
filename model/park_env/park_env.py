@@ -21,7 +21,7 @@ Run: blender --background --python park_env.py
           木桶加铁箍 / 南瓜灯 x39 (高/扁体形)
   - 围墙铁艺栅栏 r146 (~380 柱) + 维多利亚路灯 + 灯串 + 彩旗串
   - 远景: 山脊剪影环 (420-470) + 城市灯火点阵 (300-390)
-输出: park_env.glb (按材质合并) + colliders.json (app 坐标, 含 launchers 锚点) + preview/
+输出: park_env.glb (按材质合并) + colliders.json (app 坐标) + preview/
 """
 import bpy
 import bmesh
@@ -805,7 +805,7 @@ CAR_SPUR = (21.8, 19.0, 33.0)   # 木马支路
 ZONE_BAY   = (-88, -52, -55, -35)
 ZONE_THIRD = (78, 112, -78, -42)
 LAUNCHER = (22.0, -22.0)
-# 烟花发射器 6 站 (id, kind, blender x,y): A 牡丹×2 / B 垂柳×2 / C 椰芯×2, 炮口朝园心
+# 烟花发射器 6 站的位置 (id, kind, blender x,y) —— 2026-12-01 起只给 on_path 当禁布表用 (发射器本体在 model/firework_launchers/, 第 7 座 L7 也一样)
 LAUNCHER_SITES = [
     ("L1", "A", (22.0, -22.0)),    # 广场东北 (原释放器位)
     ("L2", "A", (56.0, 30.0)),     # 木马广场东南缘
@@ -2419,196 +2419,9 @@ for i, (bx, by, rotz) in enumerate(bench_spots):
 # tree_extras 决定树的候选哪些被否决, 改了它全园的树就可能重新随机 (同稻草人 (40,-47) / 旧蘑菇圈 (26,-36) 的留法)
 GV_BENCH_TREE_XY = (39.5, -45.5)
 
-# ---------------- 烟花发射器 x3 型 × 6 站 ----------------
-# 造型定稿: model/firework_launcher/design_preview.py (用户已确认)
-# 家族基因: 木结构 + 铁艺管件 + 点火箱红钮 + 暖光小灯串
-# 型号识别: 管口发光环 + 饰色 + 剪影 (A 牡丹架-橙 / B 垂柳塔-紫 / C 椰芯炮-绿)
-def _lw_fwd(elev, az=0.0):
-    """局部旋转 (elev, 0, az) 下 +Z 轴方向 (炮口朝 -Y 仰起)"""
-    return (sin(az) * sin(elev), -cos(az) * sin(elev), cos(elev))
-
-def _lw_firebox(obs, tag, x, y, z, yaw=0.0):
-    """家族基因: 点火箱 + 红蘑菇钮 + 推杆"""
-    obs.append(add_box(f"{tag}_FBbody", (0.42, 0.3, 0.3), (x, y, z + 0.15), rot=(0, 0, yaw), mat=m_wood_d))
-    obs.append(add_box(f"{tag}_FBlip", (0.46, 0.34, 0.04), (x, y, z + 0.31), rot=(0, 0, yaw), mat=m_wood))
-    obs.append(add_cyl(f"{tag}_FBbtn", 0.06, 0.05, (x, y - 0.1, z + 0.36), mat=m_red, verts=10))
-    obs.append(add_sphere(f"{tag}_FBcap", 0.055, (x, y - 0.1, z + 0.39), mat=m_red, seg=8, ring=5))
-    obs.append(cyl_between(f"{tag}_FBlever", (x + 0.16, y + 0.05, z + 0.3), (x + 0.26, y + 0.12, z + 0.5), 0.014, m_iron))
-
-def _lw_A(tag):
-    """牡丹发射架: A 字木架 + 5 管扇形 (仰角 52°), 管口橙环"""
-    o = []
-    for sx in (-1.05, 1.05):
-        o.append(add_box(f"{tag}_runner", (2.6, 0.14, 0.1), (sx, 0, 0.05), mat=m_wood_d))
-    for k in range(5):
-        o.append(add_box(f"{tag}_plank{k}", (2.4, 0.2, 0.05), (0, -0.55 + k * 0.28, 0.13), mat=m_wood))
-    for sx in (-1.05, 1.05):
-        o.append(cyl_between(f"{tag}_legF_{sx}", (sx, -0.62, 0.15), (sx * 0.42, -0.1, 1.42), 0.06, m_wood))
-        o.append(cyl_between(f"{tag}_legB_{sx}", (sx, 0.62, 0.15), (sx * 0.42, -0.1, 1.42), 0.06, m_wood))
-        o.append(cyl_between(f"{tag}_brace_{sx}", (sx * 0.66, -0.66, 0.62), (sx * 0.66, 0.66, 0.62), 0.03, m_iron))
-    o.append(cyl_between(f"{tag}_axle", (-1.0, -0.1, 1.42), (1.0, -0.1, 1.42), 0.04, m_iron))
-    elev = radians(52)
-    for k in range(5):
-        az = (k - 2) * radians(8)
-        fx, fy, fz = _lw_fwd(elev, az)
-        tx = (k - 2) * 0.25
-        o.append(add_cyl(f"{tag}_tube{k}", 0.15, 0.62, (tx, -0.12, 1.42), rot=(elev, 0, az), mat=m_steel, verts=12))
-        o.append(add_torus(f"{tag}_ring{k}", 0.115, 0.024, (tx + fx * 0.34, -0.12 + fy * 0.34, 1.42 + fz * 0.34),
-                           rot=(elev, 0, az), mat=m_orange_s))
-        o.append(add_torus(f"{tag}_bandA{k}", 0.165, 0.02, (tx + fx * 0.2, -0.12 + fy * 0.2, 1.42 + fz * 0.2),
-                           rot=(elev, 0, az), mat=m_metal_d))
-        o.append(add_torus(f"{tag}_bandB{k}", 0.165, 0.02, (tx + fx * 0.05, -0.12 + fy * 0.05, 1.42 + fz * 0.05),
-                           rot=(elev, 0, az), mat=m_metal_d))
-        o.append(add_sphere(f"{tag}_fuse{k}", 0.03, (tx - fx * 0.33, -0.12 - fy * 0.33, 1.42 - fz * 0.33),
-                            mat=m_warm, seg=6, ring=5))
-    for k in range(4):   # 横撑灯串 (暖白/橙交替)
-        t = (k + 0.5) / 4
-        bx = -0.66 + 1.32 * t
-        o.append(cyl_between(f"{tag}_bw{k}", (-0.66, -0.66, 0.68), (bx, -0.66, 0.615), 0.006, m_iron))
-        o.append(add_sphere(f"{tag}_bulb{k}", 0.04, (bx, -0.66, 0.585),
-                            mat=m_orange if k % 2 else m_warm, seg=6, ring=5))
-    _lw_firebox(o, tag, 0.95, 0.42, 0.16, yaw=radians(-20))
-    o.append(add_box(f"{tag}_crate", (0.52, 0.5, 0.42), (-0.92, 0.42, 0.37), rot=(0, 0, radians(8)), mat=m_wood_d))
-    o.append(add_box(f"{tag}_crate2", (0.36, 0.34, 0.26), (-0.88, 0.46, 0.72), rot=(0, 0, radians(24)), mat=m_wood))
-    # 内联南瓜灯 (脸朝 -Y; 不用 jack_o_lantern 以便纳入锚点父子)
-    o.append(add_sphere(f"{tag}_pump", 0.2, (0.35, 0.62, 0.34), mat=m_pump, seg=10, ring=6, scale=(1, 0.85, 0.78)))
-    o.append(add_cyl(f"{tag}_pumpstem", 0.025, 0.09, (0.35, 0.62, 0.56), mat=m_stem, verts=6))
-    o.append(add_box(f"{tag}_pumpEyeL", (0.055, 0.02, 0.06), (0.27, 0.46, 0.4), rot=(0, 0, radians(15)), mat=m_pumpface))
-    o.append(add_box(f"{tag}_pumpEyeR", (0.055, 0.02, 0.06), (0.43, 0.46, 0.4), rot=(0, 0, radians(-15)), mat=m_pumpface))
-    o.append(add_box(f"{tag}_pumpMouth", (0.14, 0.02, 0.05), (0.35, 0.46, 0.29), mat=m_pumpface))
-    return o
-
-def _lw_B(tag):
-    """垂柳塔: 四腿收分木塔 (H2.3) + 单口粗臼炮 (仰角 76°) + 垂链紫灯笼 x4 + 弯月徽"""
-    o = []
-    g0, t0, H = 0.85, 0.5, 2.3
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            o.append(cyl_between(f"{tag}_leg_{sx}{sy}", (sx * g0, sy * g0, 0.04), (sx * t0, sy * t0, H), 0.06, m_wood))
-    for zz in (0.75, 1.5):
-        w = g0 + (t0 - g0) * zz / H
-        for sy in (-1, 1):
-            o.append(cyl_between(f"{tag}_x1_{zz}_{sy}", (-w, sy * w, zz), (w, sy * w, zz + 0.55), 0.028, m_iron))
-            o.append(cyl_between(f"{tag}_x2_{zz}_{sy}", (w, sy * w, zz), (-w, sy * w, zz + 0.55), 0.028, m_iron))
-    o.append(add_box(f"{tag}_deck", (1.3, 1.3, 0.09), (0, 0, H + 0.045), mat=m_wood_d))
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            o.append(add_cyl(f"{tag}_post_{sx}{sy}", 0.025, 0.3, (sx * 0.6, sy * 0.6, H + 0.24), mat=m_wood, verts=8))
-    for sy in (-1, 1):
-        o.append(cyl_between(f"{tag}_railX_{sy}", (-0.6, sy * 0.6, H + 0.36), (0.6, sy * 0.6, H + 0.36), 0.02, m_wood))
-    for sx in (-1, 1):
-        o.append(cyl_between(f"{tag}_railY_{sx}", (sx * 0.6, -0.6, H + 0.36), (sx * 0.6, 0.6, H + 0.36), 0.02, m_wood))
-    elev = radians(76)
-    fx, fy, fz = _lw_fwd(elev)
-    bx, by, bz = 0.0, 0.1, H + 0.5
-    o.append(add_cyl(f"{tag}_mortar", 0.27, 0.88, (bx, by, bz), rot=(elev, 0, 0), mat=m_steel, verts=14))
-    o.append(add_torus(f"{tag}_band1", 0.285, 0.026, (bx - fx * 0.25, by - fy * 0.25, bz - fz * 0.25),
-                       rot=(elev, 0, 0), mat=m_metal_d))
-    o.append(add_torus(f"{tag}_band2", 0.29, 0.026, (bx + fx * 0.05, by + fy * 0.05, bz + fz * 0.05),
-                       rot=(elev, 0, 0), mat=m_metal_d))
-    o.append(add_cyl(f"{tag}_lip", 0.32, 0.12, (bx + fx * 0.42, by + fy * 0.42, bz + fz * 0.42),
-                     rot=(elev, 0, 0), mat=m_steel, verts=14))
-    o.append(add_torus(f"{tag}_rim", 0.32, 0.024, (bx + fx * 0.46, by + fy * 0.46, bz + fz * 0.46),
-                       rot=(elev, 0, 0), mat=m_metal_d))
-    o.append(add_torus(f"{tag}_muzzlering", 0.24, 0.03, (bx + fx * 0.5, by + fy * 0.5, bz + fz * 0.5),
-                       rot=(elev, 0, 0), mat=m_violet_s))
-    o.append(add_box(f"{tag}_mount", (0.72, 0.72, 0.22), (0, 0.1, H + 0.24), mat=m_iron))
-    for (cx, cy, L) in ((-0.6, -0.6, 0.72), (0.6, -0.6, 0.5), (-0.6, 0.6, 0.4), (0.6, 0.6, 0.4)):
-        lz = H + 0.34 - L
-        o.append(cyl_between(f"{tag}_chain_{cx}{cy}", (cx, cy, H + 0.34), (cx, cy, lz), 0.011, m_iron))
-        o.append(add_sphere(f"{tag}_lant_{cx}{cy}", 0.095, (cx, cy, lz - 0.11),
-                            mat=m_violet, seg=10, ring=6, scale=(1, 1, 1.2)))
-        o.append(add_cone(f"{tag}_cap_{cx}{cy}", 0.075, 0.08, (cx, cy, lz - 0.005), mat=m_metal_d, verts=12))
-    moon = add_torus(f"{tag}_moon", 0.22, 0.026, (0, -0.72, 1.35), rot=(radians(90), 0, 0), mat=m_warm)
-    torus_gap(moon, 48, 60)   # 缺口右上 = 新月
-    o.append(moon)
-    o.append(add_cyl(f"{tag}_barrel", 0.26, 0.5, (-1.0, 0.35, 0.25), mat=m_wood_d, verts=12))
-    o.append(add_torus(f"{tag}_bbarrel", 0.265, 0.02, (-1.0, 0.35, 0.25), mat=m_iron))
-    o.append(add_cyl(f"{tag}_barrel2", 0.22, 0.42, (-0.85, -0.6, 0.21), mat=m_wood, verts=12))
-    o.append(add_torus(f"{tag}_bbarrel2", 0.225, 0.02, (-0.85, -0.6, 0.21), mat=m_iron))
-    _lw_firebox(o, tag, 0.9, -0.55, 0.02, yaw=radians(15))
-    return o
-
-def _lw_C(tag):
-    """椰芯连环炮: 双辐条轮手推车 + 6 管转轮缸 (仰角 45°) + 齿盘摇柄 + 绿尖弹药"""
-    o = []
-    o.append(add_box(f"{tag}_deck", (2.2, 1.1, 0.1), (0, 0, 0.6), mat=m_wood))
-    o.append(add_box(f"{tag}_railF", (2.2, 0.06, 0.12), (0, 0.52, 0.71), mat=m_wood_d))
-    o.append(add_box(f"{tag}_railB", (2.2, 0.06, 0.12), (0, -0.52, 0.71), mat=m_wood_d))
-    for sy in (-1, 1):
-        o.append(cyl_between(f"{tag}_shaft_{sy}", (1.05, sy * 0.28, 0.58), (1.95, sy * 0.34, 0.12), 0.035, m_wood))
-        o.append(cyl_between(f"{tag}_grip_{sy}", (1.95, sy * 0.34, 0.12), (2.1, sy * 0.34, 0.3), 0.03, m_iron))
-    o.append(add_cyl(f"{tag}_leg", 0.04, 0.55, (-0.85, 0, 0.28), mat=m_wood, verts=8))
-    for sy in (-1, 1):
-        cy = sy * 0.62
-        o.append(add_torus(f"{tag}_felly_{sy}", 0.4, 0.055, (-0.25, cy, 0.44), rot=(radians(90), 0, 0), mat=m_wood_d))
-        o.append(add_cyl(f"{tag}_hub_{sy}", 0.08, 0.12, (-0.25, cy, 0.44), rot=(radians(90), 0, 0), mat=m_iron, verts=10))
-        o.append(add_sphere(f"{tag}_hubcap_{sy}", 0.1, (-0.25, cy + sy * 0.06, 0.44),
-                            mat=m_iron, seg=8, ring=6, scale=(1, 0.5, 1)))
-        for k in range(8):   # 辐条 (轮面 = XZ)
-            a = k * pi / 4
-            o.append(cyl_between(f"{tag}_spoke_{sy}_{k}", (-0.25, cy, 0.44),
-                                 (-0.25 + 0.36 * cos(a), cy, 0.44 + 0.36 * sin(a)), 0.018, m_wood))
-    o.append(cyl_between(f"{tag}_axle", (-0.25, -0.62, 0.44), (-0.25, 0.62, 0.44), 0.035, m_iron))
-    elev = radians(45)
-    fx, fy, fz = _lw_fwd(elev)
-    vx, vy, vz = 0.0, cos(elev), sin(elev)   # 局部 Y 轴
-    pvx, pvy, pvz = -0.2, 0.0, 0.92
-    o.append(add_cyl(f"{tag}_pivot", 0.09, 0.55, (pvx, pvy, pvz - 0.27), mat=m_iron, verts=10))
-    o.append(add_cyl(f"{tag}_hubcyl", 0.12, 0.72, (pvx + fx * 0.12, pvy + fy * 0.12, pvz + fz * 0.12),
-                     rot=(elev, 0, 0), mat=m_metal_d, verts=12))
-    o.append(add_torus(f"{tag}_hband", 0.125, 0.022, (pvx + fx * 0.12, pvy + fy * 0.12, pvz + fz * 0.12),
-                       rot=(elev, 0, 0), mat=m_green_s))
-    for k in range(6):
-        a = k * pi / 3 + radians(30)
-        offx = (cos(a) + vx * sin(a)) * 0.26
-        offy = (0.0 + vy * sin(a)) * 0.26
-        offz = (0.0 + vz * sin(a)) * 0.26
-        cx, cyy, cz = pvx + fx * 0.2 + offx, pvy + fy * 0.2 + offy, pvz + fz * 0.2 + offz
-        o.append(add_cyl(f"{tag}_tube{k}", 0.075, 0.62, (cx, cyy, cz), rot=(elev, 0, 0), mat=m_steel, verts=10))
-        o.append(add_torus(f"{tag}_ring{k}", 0.062, 0.022, (cx + fx * 0.31, cyy + fy * 0.31, cz + fz * 0.31),
-                           rot=(elev, 0, 0), mat=m_green_s))
-    o.append(add_cyl(f"{tag}_plF", 0.3, 0.05, (pvx + fx * 0.36, pvy + fy * 0.36, pvz + fz * 0.36),
-                     rot=(elev, 0, 0), mat=m_steel, verts=14))
-    o.append(add_cyl(f"{tag}_plB", 0.3, 0.05, (pvx - fx * 0.16, pvy - fy * 0.16, pvz - fz * 0.16),
-                     rot=(elev, 0, 0), mat=m_steel, verts=14))
-    gx, gy, gz = pvx - fx * 0.26, pvy - fy * 0.26, pvz - fz * 0.26
-    o.append(add_cyl(f"{tag}_gear", 0.2, 0.045, (gx, gy, gz), rot=(elev, 0, 0), mat=m_metal_d, verts=16))
-    for k in range(12):
-        a = k * pi / 6
-        ux_, vx_ = cos(a), sin(a)
-        o.append(cyl_between(f"{tag}_pin{k}",
-                             (gx + ux_ * 0.2, gy + vx_ * vy * 0.2, gz + vx_ * vz * 0.2),
-                             (gx + ux_ * 0.27, gy + vx_ * vy * 0.27, gz + vx_ * vz * 0.27), 0.02, m_metal_d))
-    kx = gx + cos(0.9) * 0.24 - fx * 0.1
-    ky = gy + sin(0.9) * vy * 0.24 - fy * 0.1
-    kz = gz + sin(0.9) * vz * 0.24 - fz * 0.1
-    o.append(cyl_between(f"{tag}_crank", (gx - fx * 0.02, gy - fy * 0.02, gz - fz * 0.02), (kx, ky, kz), 0.014, m_iron))
-    o.append(add_sphere(f"{tag}_knob", 0.05, (kx - fx * 0.03, ky - fy * 0.03, kz - fz * 0.03), mat=m_warm, seg=8, ring=6))
-    bx = 0.72
-    o.append(add_box(f"{tag}_crateF", (0.5, 0.06, 0.18), (bx, 0, 0.74), mat=m_wood_d))
-    for sy in (-1, 1):
-        o.append(add_box(f"{tag}_crateS_{sy}", (0.06, 0.44, 0.18), (bx, sy * 0.22, 0.74), mat=m_wood_d))
-    for k, sy in enumerate((-0.12, 0.02, 0.16)):
-        o.append(add_cyl(f"{tag}_shell{k}", 0.066, 0.2, (bx - 0.05 + k * 0.05, sy, 0.78),
-                         rot=(radians(-12), 0, 0), mat=m_steel, verts=10))
-        o.append(add_cone(f"{tag}_tip{k}", 0.066, 0.12, (bx - 0.05 + k * 0.05, sy - 0.012, 0.94), mat=m_green, verts=10))
-    o.append(add_cyl(f"{tag}_pole", 0.02, 0.4, (-1.0, -0.4, 0.85), mat=m_iron, verts=8))
-    o.append(add_sphere(f"{tag}_lamp", 0.07, (-1.0, -0.4, 1.08), mat=m_green, seg=8, ring=6))
-    _lw_firebox(o, tag, -0.95, 0.32, 0.66, yaw=radians(-90))
-    return o
-
-BUILDERS = {"A": _lw_A, "B": _lw_B, "C": _lw_C}
-LW_COLLIDE = {"A": 1.25, "B": 0.95, "C": 1.2}   # 无限高圆墙 (发射器不可穿行)
-for lid, kd, (sx, sy) in LAUNCHER_SITES:
-    obs = BUILDERS[kd](f"PE_LW_{lid}")
-    anchor = bpy.data.objects.new(f"PE_LW_{lid}_anchor", None)
-    col.objects.link(anchor)
-    anchor.location = (sx, sy, 0.0)
-    anchor.rotation_euler = (0.0, 0.0, atan2(-sx, sy))   # 本地 -Y (炮口) 转向园心
-    for ob in obs:
-        ob.parent = anchor
-    collider(sx, sy, LW_COLLIDE[kd])
+# ---------------- 烟花发射器: 2026-12-01 (烟花 v2.8) 起园内 7 座搬到了独立资产 model/firework_launchers/ (launchers.py + launcher_kit.py) ----------------
+# 这里不再建发射器 (旧造型的 A 牡丹架 / B 垂柳塔 / C 椰芯炮、它们的 6 颗碰撞圆、清单里的 launchers 锚点都移走了)。LAUNCHER_SITES 留在 on_path 的禁布表里,
+# 位置一个数没动 —— 改它会让她之后的散布重新随机。运行时从 colliders_launchers.json 读 launchers 与碰撞圆 (src/main.js)。
 
 # ---------------- 许愿池 (西北外环节点) ----------------
 wx, wy = WELL
@@ -2986,15 +2799,7 @@ except (TypeError, RuntimeError):
 print("GLB_EXPORTED")
 
 # colliders.json (转 app 坐标: app_x = blender_x, app_z = -blender_y)
-# 发射器锚点: dx/dz = 炮口水平朝向单位向量 (朝园心), mz = 管口离地高 (与建模常量一致)
-MUZZLE_LOCAL = {"A": (0.0, -0.39, 1.63), "B": (0.0, -0.39, 2.92), "C": (-0.2, -0.36, 1.28)}
-manifest_launchers = []
-for lid, kd, (sx, sy) in LAUNCHER_SITES:
-    lapp = hypot(sx, sy) or 1.0
-    manifest_launchers.append({"id": lid, "kind": kd,
-                               "x": round(sx, 2), "z": round(-sy, 2),
-                               "dx": round(-sx / lapp, 3), "dz": round(sy / lapp, 3),
-                               "mz": MUZZLE_LOCAL[kd][2]})
+# 烟花发射器的锚点 (launchers) 与碰撞圆 2026-12-01 起在 model/firework_launchers/colliders_launchers.json 里 (src/main.js 并进 park)
 # 园区真实点光 (park_light 登记): blender (x, y, z) -> app (x, z, -y); 运行时 src/core/world.js 按此建灯 (槽位数见 LIGHT_SLOTS)
 manifest_lights = [
     {"x": round(l["x"], 2), "y": round(l["z"], 2), "z": round(-l["y"], 2), "color": l["color"],
@@ -3004,11 +2809,10 @@ manifest_lights = [
 ]
 manifest = {
     "version": 3,
-    "note": "坐标为 glTF/app 空间 (x, z); 由 park_env.py v3 自动生成; h = 顶面高度(可站立), 缺省为无限高阻挡; rects = 轴对齐盒墙(可推挤); launchers = 烟花发射器锚点; lights = 园区真实点光 (x, y 高, z; tag = 来源件名, key = 控制它的设置键)",
+    "note": "坐标为 glTF/app 空间 (x, z); 由 park_env.py v3 自动生成; h = 顶面高度(可站立), 缺省为无限高阻挡; rects = 轴对齐盒墙(可推挤); lights = 园区真实点光 (x, y 高, z; tag = 来源件名, key = 控制它的设置键)",
     "boundaryR": 144.5,
     "spawn": {"x": 0.0, "z": 144.0},
     "boarding": {"x": 0.0, "z": 16.4},
-    "launchers": manifest_launchers,
     "lights": manifest_lights,
     "pois": [{"x": round(x, 2), "z": round(-y, 2), "label": lb} for x, y, lb in POIS],
     "rects": [

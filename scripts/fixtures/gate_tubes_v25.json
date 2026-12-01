@@ -1,5 +1,5 @@
 {
- "_note": "门口花火阵 90 根管的弹道契约 (烟花 v2.5 落盘时的清单, 2026-11-30; model/gate_launchers/gate_launchers.py 后续重做造型时管口位置与轴向必须逐项逐序不变)。scripts/verify_launchers.mjs 拿它核对 model/gate_launchers/colliders_gate_launchers.json。改弹道 (排管 / 仰角 / 方位 / 摆位) 是有意的改动时, 同步更新这张表并重跑 verify_fw_show_jp / verify_fw_trails_jp / verify_fw_open。",
+ "_note": "门口花火阵 90 根管的弹道契约 (烟花 v2.5 落盘时的清单, 2026-11-30; 资产脚本后来重做过造型 (v2.7)、又并进全园一份的 model/firework_launchers/launchers.py (v2.8) —— 管口位置与轴向始终必须逐项逐序不变)。scripts/verify_launchers.mjs 的 A1 拿它核对 model/firework_launchers/colliders_launchers.json 的 tubes。改弹道 (排管 / 仰角 / 方位 / 摆位) 是有意的改动时, 同步更新这张表并重跑 verify_fw_show_jp / verify_fw_trails_jp / verify_fw_open。园内 7 座的管口契约在同目录的 park_tubes_v28.json。",
  "tubes": [
   {
    "id": "K_E_kiku0",

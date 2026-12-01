@@ -138,9 +138,10 @@ const cr = info.crest;
 const l7 = L.find((l) => l.id === "L7");
 
 if (ONLY.has("A")) {
-  check("A1 发射架 7 座: 地面 6 站 + 过山车顶旁垂柳塔 L7 (B 型, app (46,-125), 管口高 2.92)",
-    L.length === 7 && info.nLaunchers === 7 && l7 && l7.kind === "B" && Math.abs(l7.x - 46) < 0.01 && Math.abs(l7.z + 125) < 0.01 && l7.mz === 2.92,
-    L.map((l) => `${l.id}${l.kind}`).join(" "));
+  // 烟花 v2.8 (2026-12-01): 园内 7 座改成真的烟花筒 (model/firework_launchers), 每座带管 (tubes), 弹从管口沿管轴出膛; L7 的管口高 2.92 → 3.96
+  check("A1 发射架 7 座: 地面 6 站 + 过山车顶旁垂柳塔 L7 (B 型, app (46,-125), 管口高 3.96 —— 烟花 v2.8 起是真的烟花筒, 之前是 2.92), 7 座都带管",
+    L.length === 7 && info.nLaunchers === 7 && l7 && l7.kind === "B" && Math.abs(l7.x - 46) < 0.01 && Math.abs(l7.z + 125) < 0.01 && Math.abs(l7.mz - 3.96) < 0.01 && L.every((l) => l.tubes?.length > 0),
+    L.map((l) => `${l.id}${l.kind}×${l.tubes?.length}`).join(" "));
   const exp = {
     tower: [info.place.x + 16, info.place.z, info.lift.zTop + info.lift.floorThk + 1.65],
     wheel: [0, 18, 35.36],   // 顶舱眼位 = 轮心 20.41 + R 16 + 舱地板顶 -2.70 + 站姿眼高 1.65 (v2 舱是 35.16)
@@ -155,21 +156,24 @@ if (ONLY.has("A")) {
   check("A2b 提升平顶 (crest): s≈90.25, app (33.33, 25.08, -120.96), 前进方向 (0.643, -0.766), 链速 3.2",
     Math.abs(cr.s - 90.25) < 0.3 && Math.abs(cr.x - 33.33) < 0.02 && Math.abs(cr.z + 120.96) < 0.02 && Math.abs(cr.tx - 0.643) < 0.002 && Math.abs(cr.tz + 0.766) < 0.002 && cr.v === 3.2,
     `s=${cr.s} (${cr.x.toFixed(2)}, ${cr.y}, ${cr.z.toFixed(2)}) t=(${cr.tx.toFixed(3)}, ${cr.tz.toFixed(3)}) v=${cr.v}`);
-  // 新垂柳塔 vs 园内同款 L4: 半径 2m 内逐材质顶点数 (L4 = park_env.glb 合并网格里的一座; L7 = 新 glb)
+  // 新垂柳塔 vs 园内同款 L4: 半径 2m 内逐材质「去重后的位置数」(烟花 v2.8 起两座都在 launchers.glb 的 LK_ 材质网格里, 同一个原型函数建出来)。
+  // 不比原始顶点数: 导出器按法线拆点, 管口环面上相邻面的法线只在浮点末位不同 —— 朝向不同时有时判同、有时拆开 (同一个原型: L3 64 / L4 58 / L7 56 个顶点)
   const cmp = await page.evaluate(() => {
     const scan = (cx, cz) => {
       const m = {};
-      for (const c of window.__tl.vertexScan(window.__game.scene, cx, cz, 2.0, 1.0)) {
-        const k = c.name.replace(/^PE_PE_|^FS_/, "");
-        m[k] = (m[k] || 0) + c.verts;
-      }
-      return m;
+      window.__game.scene.traverse((o) => {
+        if (!o.isMesh || !/^LK_/.test(o.name) || !o.geometry?.attributes?.position) return;
+        const P = o.geometry.attributes.position, s = (m[o.name] ??= new Set());
+        for (let i = 0; i < P.count; i++) if (Math.hypot(P.getX(i) - cx, P.getZ(i) - cz) <= 2.0) s.add(`${P.getX(i).toFixed(3)},${P.getY(i).toFixed(3)},${P.getZ(i).toFixed(3)}`);   // 取到 1 mm: 世界坐标存成 float32, 取到 0.1 mm 会把同一个位置因朝向不同落在舍入边界两侧
+      });
+      return Object.fromEntries(Object.entries(m).filter(([, v]) => v.size).map(([k, v]) => [k, v.size]));
     };
     return { L4: scan(-55, -30), L7: scan(46, -125) };
   });
   const mats = Object.keys(cmp.L7);
-  check("A3 新垂柳塔 = 园内同款 L4 (半径 2m 内逐材质顶点数全同)", mats.length === 9 && mats.every((k) => cmp.L4[k] === cmp.L7[k]),
-    mats.map((k) => `${k}:${cmp.L7[k]}`).join(" "));
+  const diffM = [...new Set([...mats, ...Object.keys(cmp.L4)])].filter((k) => cmp.L4[k] !== cmp.L7[k]);
+  check("A3 新垂柳塔 = 园内同款 L4 (半径 2m 内逐材质的位置数全同)", mats.length >= 7 && diffM.length === 0,
+    `L7: ${mats.map((k) => `${k.replace(/^LK_/, "")}:${cmp.L7[k]}`).join(" ")}${diffM.length ? `  不同的: ${diffM.map((k) => `${k} L4 ${cmp.L4[k] ?? "-"}/L7 ${cmp.L7[k] ?? "-"}`).join("; ")}` : ""}`);
   // 表里 dx/dz 保留三位小数 (与 colliders.json 同口径), 比夹角前要先归一化
   const adx = A.coaster.x - l7.x, adz = A.coaster.z - l7.z, adn = Math.hypot(adx, adz), l7n = Math.hypot(l7.dx, l7.dz);
   const aimAng = Math.acos(Math.min(1, (adx / adn) * (l7.dx / l7n) + (adz / adn) * (l7.dz / l7n))) * 180 / Math.PI;
@@ -179,10 +183,11 @@ if (ONLY.has("A")) {
   await sleep(600);
   await page.keyboard.down("KeyW"); await sleep(2200); await page.keyboard.up("KeyW");
   const d1 = await page.evaluate(() => { const p = window.__game.player.pos; return Math.hypot(p.x - 46, p.z + 125); });
-  check("A5 新发射架有碰撞: 朝它走 2.2s 后停在阻挡圆外 (1.28–1.9m)", d1 >= 1.28 && d1 <= 1.9, `停在高 ${d1.toFixed(2)}m`);
+  // 阻挡圆半径取自发射架表 (烟花 v2.8 起 L7 是 1.75 m, 之前是 0.95): 停在 半径 + 玩家半径 0.38 处 (−0.05 .. +0.6)
+  check("A5 新发射架有碰撞: 朝它走 2.2s 后停在阻挡圆外 (半径 + 0.38 m, −0.05..+0.6)", d1 >= l7.r + 0.38 - 0.05 && d1 <= l7.r + 0.38 + 0.6, `停在高 ${d1.toFixed(2)}m (半径 ${l7.r})`);
   await page.keyboard.down("KeyS"); await sleep(800); await page.keyboard.up("KeyS");
   const d2 = await page.evaluate(() => { const p = window.__game.player.pos; return Math.hypot(p.x - 46, p.z + 125); });
-  check("A5b 退开不被卡住", d2 > 2.4, `退到 ${d2.toFixed(2)}m`);
+  check("A5b 退开不被卡住", d2 > l7.r + 0.38 + 0.6, `退到 ${d2.toFixed(2)}m`);
   // F 点射: 就近提示 + 常规弹 (非定向) 从 L7 出膛
   await page.evaluate(() => { const p = window.__game.player; p.teleport(46, -122.6); p.setView(0, 0.5); });
   await sleep(700);

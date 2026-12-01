@@ -111,7 +111,7 @@ export function createWorld(scene) {
   // 不增删 —— three r187 下运行时增删灯光会让当帧渲染抛错（2026-11-26 实测）。
   // 每盏灯挂在这个数组尾部，所以 plazaLights[6] 起就是它们（漂雾灯染按 tag 取用，不依赖下标）。
   // 槽位数 = 清单灯数：多一个空槽也占着 forward 渲染里的点光名额（着色器按槽位数编译），所以清单增减灯时同步改这里。
-  // v2.5 (2026-11-30): 门口花火阵加 5 盏 —— 场地灯柱 ×4 (每翼两根) + 大门点火台的行灯 ×1, 清单在 colliders_gate_launchers.json
+  // v2.5 (2026-11-30): 门口花火阵加 5 盏 —— 场地灯柱 ×4 (每翼两根) + 大门点火台的行灯 ×1, 清单在 colliders_launchers.json (烟花 v2.8 起发射器全园一份; 园内 7 座不加灯)
   const LIGHT_SLOTS = 10;  // 清单灯数超过槽位时多出的被忽略并在控制台告警
   const parkLights = [];   // { light, base, key, tag }
   for (let i = 0; i < LIGHT_SLOTS; i++) {

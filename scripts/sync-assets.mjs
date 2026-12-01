@@ -16,10 +16,8 @@ const MAP = [
   ["model/roller_coaster/colliders_coaster.json", "public/assets/models/colliders_coaster.json"],
   ["model/lookout_tower/lookout_tower.glb", "public/assets/models/lookout_tower.glb"],
   ["model/lookout_tower/colliders_tower.json", "public/assets/models/colliders_tower.json"],
-  ["model/firework_launcher/salute_launcher.glb", "public/assets/models/salute_launcher.glb"],
-  ["model/firework_launcher/colliders_salute_launcher.json", "public/assets/models/colliders_salute_launcher.json"],
-  ["model/gate_launchers/gate_launchers.glb", "public/assets/models/gate_launchers.glb"],
-  ["model/gate_launchers/colliders_gate_launchers.json", "public/assets/models/colliders_gate_launchers.json"],
+  ["model/firework_launchers/launchers.glb", "public/assets/models/launchers.glb"],
+  ["model/firework_launchers/colliders_launchers.json", "public/assets/models/colliders_launchers.json"],   // 门口花火阵 + 园内 7 座 (烟花 v2.8 合一; 原 gate_launchers.* / salute_launcher.*)
 ];
 
 for (const [src, dst] of MAP) {

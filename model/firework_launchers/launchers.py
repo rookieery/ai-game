@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 """
 门口花火阵 —— 第二种大秀「和风·菊」的实体发射器组 (园区入口, 主路两侧) + 两座点火台 (大门里侧 / 缠魂塔环廊) + 场地灯柱 + 地面喷泉件。
-独立小资产, 不动 park_env.glb。
-Run: /e/blender/blender.exe --background --python model/gate_launchers/gate_launchers.py             -> 本目录 (glb + 清单), 再 npm run assets:sync
+独立小资产, 不动 park_env.glb。烟花 v2.8 (2026-12-01) 起园内 7 座 (L1–L7, 三型: 自动烟花 / F 点射 / 到顶礼花 / 经典大秀近层的发射架) 也建在这份资产里,
+从 park_env.glb 与 salute_launcher.glb 搬过来并重做造型 —— 真的烟花筒: 管近竖直、弹从管口沿管轴出膛 (见下半的「园内三型」)。
+Run: /e/blender/blender.exe --background --python model/firework_launchers/launchers.py           -> 本目录 (glb + 清单), 再 npm run assets:sync
 先跑 make_tags.py 生成名牌图集 tags.png。
+
+清单 (colliders_launchers.json): tubes (门口 90 根) / units / emitters / consoles / lights / circles 是门口那一份, 字段一个没变 (和风大秀与它的验收照常读);
+launchers (7) 是园内的 —— 旧 colliders.json 的 launchers 加 salute_launcher.json 的那一座, 每座多带 tubes (管口 / 管轴) 与碰撞圆半径 r。
 
 烟花 v2.7 (2026-12-01) 造型重做 (评审 18/40; 用户定: 一种花型一个原型 / 门口是本体 / 靠自身微发光「强」/ 象牙管面):
   一种花型一个原型 —— 每个型号有自己的骨架剪影, 加一个呼应花型的母题件; 造型词汇与构件见 launcher_kit.py。管口位置与轴向一个数都没动 (弹道契约)。
@@ -20,7 +24,7 @@ import bpy
 import json
 import sys
 sys.dont_write_bytecode = True          # 导入构件库不在仓库里留 __pycache__
-from math import radians, pi, cos, sin, tan, hypot, degrees, asin
+from math import radians, pi, cos, sin, tan, hypot, degrees, asin, atan2
 from pathlib import Path
 from mathutils import Vector
 
@@ -31,7 +35,7 @@ from launcher_kit import *               # noqa: F401,F403 —— 型号函数�
 
 bpy.ops.wm.read_factory_settings(use_empty=True)   # -b 后台启动 ≠ 空场景: 先清掉默认立方体/灯/相机
 sc = bpy.context.scene
-col = bpy.data.collections.new("GateLaunchers")
+col = bpy.data.collections.new("FireworkLaunchers")
 launcher_kit.col = col
 sc.collection.children.link(col)
 M = launcher_kit.build_materials(HERE / "tags.png", level="hi")   # 微发光「强」(2026-12-01 用户在沙盒三档里定的)
@@ -429,6 +433,212 @@ RADIUS_OVERRIDE = {"C": 0.55, "L": 0.35}      # 点火台 / 场地灯柱: 沿用
 KIND_OF = {"F": "fan", "G": "geyser", "L": "lamp", "C": "console"}   # 清单 units[].kind (其余都是 "unit")
 BODY_H = 2.0                                  # 碰撞圆 = 玩家身体够得着的零件 (离地 2m 以内) 的最大水平伸出 + 3cm, 向上取到 5cm
 
+# ================================================================= 园内三型 (烟花 v2.8, 2026-12-01) ===
+# 园内 7 座 (L1–L7) 的原型 = 第 0 批沙盒里给用户看过的三个 (shots/fw_launcher_review/sb0/sb_park.py · 板 4), 造型词汇与门口同一套。
+# 真的烟花筒: 管近竖直、长径比 5–6, 弹从管口沿管轴出膛 (fx/fireworks.js); 管的方位对准各自的礼花炸点 (L1 摩天轮顶 / L2 缠魂塔顶 / L7 过山车顶),
+# 没有炸点的朝园心; 仰角由到炸点的水平距离反推 (沙盒的弹道表): L1 74° / L2 80° / L3–L6 78° / L7 80°。
+# 园内能按的是开盖红钮 (F 点射)。arm = 挑臂灯的 (柱位 x, 柱位 y, 臂的方位角°): 灯和名牌朝玩家来的那一侧; None = 原型缺省。
+def aim_dir(elev):
+    """管轴 (型号的局部): 高出水平面 elev, 朝 -Y"""
+    e = radians(elev)
+    return Vector((0.0, -cos(e), sin(e)))
+
+
+# 牡丹排架 (园内 A 型, L1 / L2): 六角花坛里一排 5 根近竖直的管, 两端各一朵鎏金牡丹
+def b_peony(o, tag, M, elev, arm=None):
+    top = planter(o, tag, M, 1.15, 0.50, 6)
+    role = "peonyIn"
+    d = aim_dir(elev)
+    T = []
+    for i, x in enumerate((-0.52, -0.26, 0.0, 0.26, 0.52)):
+        base = Vector((x, 0.17, 0.40))
+        T.append(mortar(o, f"{tag}_t{i}", base + d * 1.0, d, 0.085, 1.0, role, M, pins=False))   # 一排管间距 0.26 < 两根耳轴的伸出: 不带耳轴
+    beam(o, f"{tag}_rail", (-0.78, 0.0, 0.66), (0.78, 0.0, 0.66), 0.10, 0.10, M["iron"], M, trim=("top+", "top-"))
+    for x in (-0.70, 0.70):                                          # 横梁的两只矮脚 (落在坛土上)
+        o.append(add_box(f"{tag}_rl{x}", (0.07, 0.07, 0.12), (x, 0.0, top + 0.06), UP, (1, 0, 0), M["iron"]))
+    for i, t in enumerate(T):
+        saddle(o, f"{tag}_s{i}", t, M, t=0.30)
+    for sgn in (-1, 1):                                          # 两端的牡丹: 鎏金花茎顶着一朵宽瓣花
+        sx = sgn * 0.98
+        o.append(add_cyl(f"{tag}_st{sgn}", 0.020, 0.95, (sx, -0.30, top + 0.47), UP, M["gold"], 8))
+        fd = Vector((0, -0.62, 0.78))
+        Tf = {"axis": fd, "side": Vector((1, 0, 0)), "r": 0.035, "L": 0.10, "muzzle": Vector((sx, -0.30, top + 0.97)), "role": role}
+        petal_disk(o, f"{tag}_fl{sgn}", Tf, M, 0.30, n=9, w=0.95, tilt=20, at=0.0, layers=((1.0, 0.0), (0.66, 30), (0.34, 52)))
+        o.append(add_sphere(f"{tag}_fc{sgn}", 0.05, (sx, -0.30 - 0.62 * 0.02, top + 0.97 + 0.78 * 0.02), M["role_" + role], seg=10, ring_n=6))
+    pumpkin(o, tag + "_p0", 0.62, 0.52, top, M, 0.8)
+    pumpkin(o, tag + "_p1", -0.66, 0.60, top, M, 0.62, face=False)
+    ax, ay, ayaw = arm if arm else (0.92, 0.86, -38)
+    lamp_plate(o, tag, (ax, ay), M, role, "牡丹", h_arm=1.52, arm=0.40, yaw=radians(ayaw), z0=top - 0.02)
+    firebox(o, tag, -1.42, -0.62, M, radians(150), open=True, tubes=T)
+    return T
+
+
+# 垂柳塔 (园内 B 型, L3 / L4 / L7): 收分的铁艺塔 + 绒面甲板, 石鼓上的粗管立在 78° / 83°; 四角垂枝吊灯, 正面新月
+def b_willow(o, tag, M, elev, arm=None):
+    role = "willow"
+    g0, t0, H = 0.85, 0.50, 2.30
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            a, b = Vector((sx * g0, sy * g0, 0.04)), Vector((sx * t0, sy * t0, H))
+            o.append(add_cyl(f"{tag}_leg{sx}{sy}", 0.050, (b - a).length, tuple((a + b) / 2), b - a, M["iron"], 8))
+            o.append(add_sphere(f"{tag}_ft{sx}{sy}", 0.09, (sx * g0, sy * g0, 0.05), M["stone"], seg=8, ring_n=5))
+    for zz in (0.78, 1.54):
+        w = g0 + (t0 - g0) * zz / H
+        for sy in (-1, 1):
+            o.append(cyl_between(f"{tag}_x1{zz}{sy}", (-w, sy * w, zz), (w, sy * w, zz + 0.55), 0.020, M["iron"], 6))
+            o.append(cyl_between(f"{tag}_x2{zz}{sy}", (w, sy * w, zz), (-w, sy * w, zz + 0.55), 0.020, M["iron"], 6))
+        for sx in (-1, 1):
+            o.append(cyl_between(f"{tag}_x3{zz}{sx}", (sx * w, -w, zz), (sx * w, w, zz + 0.55), 0.020, M["iron"], 6))
+            o.append(cyl_between(f"{tag}_x4{zz}{sx}", (sx * w, w, zz), (sx * w, -w, zz + 0.55), 0.020, M["iron"], 6))
+    o.append(add_box(f"{tag}_deck", (1.34, 1.34, 0.08), (0, 0, H + 0.04), UP, (1, 0, 0), M["velvet"]))
+    o.append(add_torus(f"{tag}_deckR", 0.67, 0.018, (0, 0, H + 0.08), UP, M["gold"], ms=4, ns=5, xdir=(1, 1, 0)))
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            o.append(add_cyl(f"{tag}_rp{sx}{sy}", 0.020, 0.34, (sx * 0.60, sy * 0.60, H + 0.25), UP, M["iron"], 6))
+        o.append(cyl_between(f"{tag}_rx{sx}", (sx * 0.60, -0.60, H + 0.40), (sx * 0.60, 0.60, H + 0.40), 0.016, M["iron"], 6))
+        o.append(cyl_between(f"{tag}_ry{sx}", (-0.60, sx * 0.60, H + 0.40), (0.60, sx * 0.60, H + 0.40), 0.016, M["iron"], 6))
+    top = H + 0.08
+    d = aim_dir(elev)
+    r, L = 0.13, 1.30
+    base = Vector((0.0, 0.30, top + 0.30))
+    t = mortar(o, f"{tag}_t0", base + d * L, d, r, L, role, M)
+    o.append(add_cyl(f"{tag}_drum", 0.42, 0.34, (0.0, 0.30, top + 0.17), UP, M["stone"], 12))
+    o.append(add_torus(f"{tag}_drumR", 0.42, 0.014, (0.0, 0.30, top + 0.33), UP, M["gold"], ms=16, ns=4))
+    cradle(o, tag + "_c", t, M, h0=top + 0.34)
+    for sx in (-1, 1):                                          # 四角的垂枝: 从甲板角向外下弯的铁艺枝, 梢头吊灯; 枝上挂柳叶
+        for sy in (-1, 1):
+            p0 = Vector((sx * 0.62, sy * 0.62, top + 0.38))
+            p1 = Vector((sx * 1.02, sy * 1.02, top + 0.46))
+            p2 = Vector((sx * 1.00, sy * 1.00, top - 0.42))          # 梢头: 沙盒是 1.10 (伸出 1.64 m); L3 离墓园围栏的柱圆只有 1.57 m, 收到 1.00 → 碰撞圆 1.55, 与围栏不再重叠
+            pts = [bez(p0, p1, p2, k / 7) for k in range(8)]
+            o += cyl_path(f"{tag}_br{sx}{sy}", [tuple(p) for p in pts], 0.018, M["iron"], 6)
+            lc = lantern(o, f"{tag}_l{sx}{sy}", tuple(p2), M, r=0.085, h=0.17, drop=0.07, glass=M["role_" + role])
+            for k in (3, 5):
+                q = pts[k]
+                o.append(add_prism(f"{tag}_lf{sx}{sy}{k}", [(-0.012, -0.08), (0, -0.095), (0.012, -0.08), (0.012, 0.08), (0, 0.095), (-0.012, 0.08)], 0.006, tuple(q - UP * 0.16), (0, -1, 0), (1, 0, 0), M["role_" + role]))
+    crescent(o, tag + "_cr", (0, -0.74, 1.38), 0.22, M["gold"], 0.024)
+    o.append(cyl_between(f"{tag}_crS", (0, -0.74, 0.80), (0, -0.74, 1.62), 0.012, M["iron"], 5))
+    ax, ay, ayaw = arm if arm else (1.02, 0.62, -34)
+    lamp_plate(o, tag, (ax, ay), M, role, "垂柳", h_arm=1.56, arm=0.40, yaw=radians(ayaw))
+    firebox(o, tag, 0.92, -0.52, M, radians(15), open=True, tubes=[t])
+    return [t]
+
+
+# 椰芯炮 (园内 C 型, L5 / L6): 手推车上的六管转轮 (六根管平行, 绕 78° 的轴排成一圈), 齿盘摇柄, 一箱绿尖弹
+def b_crossette(o, tag, M, elev, arm=None):
+    role = "crossette"
+    o.append(add_box(f"{tag}_deck", (2.00, 1.10, 0.08), (0, 0, 0.58), UP, (1, 0, 0), M["wood"]))
+    for sy in (-1, 1):
+        o.append(add_box(f"{tag}_rail{sy}", (2.00, 0.05, 0.10), (0, sy * 0.52, 0.67), UP, (1, 0, 0), M["iron"]))
+        o.append(cyl_between(f"{tag}_gl{sy}", (-1.0, sy * 0.52, 0.72), (1.0, sy * 0.52, 0.72), 0.008, M["gold"], 5))
+        o.append(cyl_between(f"{tag}_sh{sy}", (0.95, sy * 0.28, 0.56), (1.95, sy * 0.34, 0.14), 0.030, M["iron"], 6))
+        o.append(cyl_between(f"{tag}_gr{sy}", (1.95, sy * 0.34, 0.14), (2.10, sy * 0.34, 0.34), 0.028, M["gold"], 6))
+    o.append(add_cyl(f"{tag}_leg", 0.040, 0.56, (-0.85, 0, 0.28), UP, M["iron"], 8))
+    for sy in (-1, 1):                                          # 两个木辐条轮
+        cy = sy * 0.62
+        o.append(add_torus(f"{tag}_felly{sy}", 0.42, 0.045, (-0.25, cy, 0.46), (0, 1, 0), M["wood"], ms=22, ns=6, xdir=(1, 0, 0)))
+        o.append(add_torus(f"{tag}_tire{sy}", 0.462, 0.010, (-0.25, cy, 0.46), (0, 1, 0), M["gold"], ms=22, ns=4, xdir=(1, 0, 0)))
+        o.append(add_cyl(f"{tag}_hub{sy}", 0.085, 0.14, (-0.25, cy, 0.46), (0, 1, 0), M["iron"], 10))
+        o.append(add_sphere(f"{tag}_cap{sy}", 0.07, (-0.25, cy + sy * 0.07, 0.46), M["gold"], seg=10, ring_n=6, scale=(1, 0.5, 1)))
+        for k in range(8):
+            a = k * pi / 4
+            o.append(cyl_between(f"{tag}_sp{sy}_{k}", (-0.25, cy, 0.46), (-0.25 + 0.38 * cos(a), cy, 0.46 + 0.38 * sin(a)), 0.016, M["wood"], 5))
+    o.append(cyl_between(f"{tag}_axle", (-0.25, -0.62, 0.46), (-0.25, 0.62, 0.46), 0.032, M["iron"], 8))
+    d = aim_dir(elev)
+    side = Vector((1, 0, 0))
+    up = d.cross(side).normalized()                             # 转轮的「上」(垂直于轴)
+    hub = Vector((-0.15, 0.05, 0.62 + 0.46))
+    r, L, R = 0.075, 0.80, 0.185
+    T = []
+    for k in range(6):
+        a = k * pi / 3
+        off = side * cos(a) * R + up * sin(a) * R
+        T.append(mortar(o, f"{tag}_t{k}", hub + off + d * (L * 0.52), d, r, L, role, M, pins=False))
+    for s, dz in (("F", 0.34), ("B", -0.34)):                   # 转轮前后的两块端盘 (半径小于管心的半径: 不切进管子)
+        o.append(add_cyl(f"{tag}_pl{s}", R - 0.012, 0.045, tuple(hub + d * dz), d, M["iron"], 20, side))
+        o.append(add_torus(f"{tag}_plR{s}", R - 0.012, 0.010, tuple(hub + d * dz + d * 0.02), d, M["gold"], ms=20, ns=4, xdir=side))
+    o.append(add_cyl(f"{tag}_hubc", 0.085, 0.92, tuple(hub), d, M["iron"], 12, side))
+    gx = hub - d * 0.60                                          # 齿盘 + 摇柄
+    o.append(add_cyl(f"{tag}_gear", 0.19, 0.045, tuple(gx), d, M["iron"], 16, side))
+    for k in range(12):
+        a = k * pi / 6
+        u = side * cos(a) + up * sin(a)
+        o.append(cyl_between(f"{tag}_pin{k}", tuple(gx + u * 0.19), tuple(gx + u * 0.265), 0.018, M["gold"], 5))
+    kp = gx - d * 0.06 + (side * cos(0.9) + up * sin(0.9)) * 0.26
+    o.append(cyl_between(f"{tag}_crank", tuple(gx - d * 0.06), tuple(kp), 0.013, M["iron"], 6))
+    o.append(add_sphere(f"{tag}_knob", 0.045, tuple(kp - d * 0.05), M["role_" + role], seg=8, ring_n=5))
+    for sgn in (-1, 1):                                          # 转轮的耳轴架 (A 字叉) 立在车板上
+        piv = hub + side * sgn * 0.0
+        o.append(cyl_between(f"{tag}_fk{sgn}", (-0.15 + sgn * 0.36, 0.42, 0.62), (-0.15 + sgn * 0.30, 0.05, hub.z), 0.026, M["iron"], 6))
+        o.append(cyl_between(f"{tag}_fk2{sgn}", (-0.15 + sgn * 0.36, -0.32, 0.62), (-0.15 + sgn * 0.30, 0.05, hub.z), 0.026, M["iron"], 6))
+    o.append(add_cyl(f"{tag}_pin", 0.026, 0.72, tuple(hub), side, M["gold"], 8))
+    o.append(add_box(f"{tag}_crate", (0.46, 0.34, 0.16), (0.62, 0.22, 0.70), UP, (1, 0, 0), M["velvet"]))
+    for k, yy in enumerate((0.10, 0.22, 0.34)):
+        o.append(add_cyl(f"{tag}_sh{k}", 0.055, 0.20, (0.56, yy, 0.86), (0, 0.30, 1), M["tube"], 10))
+        o.append(add_cone(f"{tag}_tip{k}", 0.055, 0.11, (0.56, yy + 0.024, 1.015), (0, 0.30, 1), M["role_" + role], 10))
+    ax, ay, ayaw = arm if arm else (0.86, -0.44, -40)
+    lamp_plate(o, tag, (ax, ay), M, role, "椰芯", h_arm=1.56, arm=0.40, yaw=radians(ayaw), z0=0.62)
+    firebox(o, tag, -1.30, 0.42, M, radians(200), open=True, tubes=T)
+    return T
+
+
+
+# ----------------------------------------------------------------- 园内的摆位 ---
+# (id, 型号, app x, app z, 管仰角°, 瞄准的礼花炸点 (None = 园心), 挑臂灯 arm)。位置 = 旧版原位 (park_env.py 的 LAUNCHER_SITES / salute_launcher.py 的 SITE):
+# park_env.py 的禁布表 LAUNCHER_SITES 仍按这些位置留出 2.6 m —— 挪座两边都要改, 还会让全园散布重新随机。
+PARK_KIND = {"PE": "A", "WI": "B", "CR": "C"}       # 清单 launchers[].kind: 运行时按它取花型的配色与名称 (A 牡丹 / B 垂柳 / C 椰芯), 与旧 colliders.json 相同
+PARK_BUILDERS = {"PE": b_peony, "WI": b_willow, "CR": b_crossette}
+PARK_SITE = [
+    ("L1", "PE", 22.0, 22.0, 74.0, "wheel", (-0.92, 0.86, -35)),  # 广场东北的草地: 步道在北 / 西两面, 玩家从北、西北来 (管口的右前方) —— 灯柱镜像到右侧, 否则被管子挡住
+    ("L2", "PE", 56.0, -30.0, 80.0, "tower", (0.92, 0.86, 49)),  # 木马广场东南缘: 玩家从木马广场 (西南) 来
+    ("L3", "WI", 43.5, 45.0, 78.0, None, (1.02, 0.62, 30)),      # 墓园东缘 (围栏外): 玩家沿围栏外那条路去北门 (西 / 西北), 长椅在西北
+    ("L4", "WI", -55.0, -30.0, 78.0, None, (1.02, 0.62, 113)),   # 许愿池旁: 玩家从许愿池支路 (北) 来
+    ("L5", "CR", -30.0, 24.0, 78.0, None, (-0.86, 0.46, -129)),  # 西市集南端: 玩家从市集横路 (南) 来 —— 灯挪到车尾右手边
+    ("L6", "CR", 11.0, 84.0, 78.0, None, (0.86, -0.44, 95)),     # 南瓜田: 玩家从主路 (西) 来
+    ("L7", "WI", 46.0, -125.0, 80.0, "coaster", (1.02, 0.62, 140)),   # 过山车首跌外侧: 玩家从南边绕过来
+]
+# 礼花炸点的水平位置 (app) —— 须与 src/fx/fw_director.js 的三处炸点同一算法 (验收在游戏里逐座核对夹角):
+#   摩天轮 = 轮心 (原点) 朝登舱区一侧 18 m (WHEEL_OUT) / 缠魂塔 = 塔轴正东 16 m (TOWER_OUT) / 过山车 = 提升平顶中点沿前进方向 16 m (COASTER_OUT)
+WHEEL_ANCHOR, TOWER_ANCHOR, COASTER_OUT = (0.0, 18.0), (17.5 + 16.0, -30.5), 16.0
+
+
+def coaster_anchor():
+    """过山车顶的地标炸点 (app): 平顶 = 与最高点同高 (±1cm) 的连续段, 取段中点, 沿前进方向量 COASTER_OUT
+    (判据同 src/rides/coaster.js 的 crest)。centerline 的 p = blender (x, y, 高): app = (x, -y)"""
+    cl = json.loads((HERE.parent / "roller_coaster" / "centerline.json").read_text(encoding="utf-8"))
+    S = cl["samples"]
+    ymax = max(s["p"][2] for s in S)
+    i0 = next(i for i, s in enumerate(S) if s["p"][2] >= ymax - 0.01)
+    i1 = i0
+    while i1 + 1 < len(S) and S[i1 + 1]["p"][2] >= ymax - 0.01:
+        i1 += 1
+    a, b = S[i0]["p"], S[i1]["p"]
+    tn = hypot(b[0] - a[0], b[1] - a[1])
+    return ((a[0] + b[0]) / 2 + (b[0] - a[0]) / tn * COASTER_OUT, -(a[1] + b[1]) / 2 - (b[1] - a[1]) / tn * COASTER_OUT)
+
+
+PARK_ANCHOR = {"wheel": WHEEL_ANCHOR, "tower": TOWER_ANCHOR, "coaster": coaster_anchor()}
+UNIT_ELEV = {}   # 园内每座的管仰角 (自检用)
+
+
+def place_park(lid, key, x, z_app, elev, target, arm):
+    """园内一座: 局部 -Y (管口) 转到瞄准方向 (礼花炸点, 或园心); 位置就是清单里的 x / z"""
+    tx, tz = PARK_ANCHOR[target] if target else (0.0, 0.0)
+    ux, uz = tx - x, tz - z
+    dn = hypot(ux, uz) or 1.0
+    ux, uz = ux / dn, uz / dn
+    anchor = bpy.data.objects.new(f"LK_{lid}_anchor", None)
+    col.objects.link(anchor)
+    anchor.location = (x, -z_app, 0.0)
+    anchor.rotation_euler = (0.0, 0.0, pi - atan2(ux, -uz))   # 朝向 (自北向东): app 北 = -z
+    o = []
+    tubes = PARK_BUILDERS[key](o, lid, M, elev, arm)
+    for ob in o:
+        ob.parent = anchor
+    placed.append((lid, key, anchor, o, tubes, False, 0.0))
+    UNIT_ELEV[lid] = elev
+
+
 placed = []   # (uid, 型号, 锚点, 部件, 管, mirror, z0)
 
 
@@ -457,6 +667,9 @@ for gid, x, z in GEYSERS:                                          # 金喷泉: 
     place_unit(gid, "G", x, z, 0, False)
 for cid, x, z, y0, yaw in CONSOLES:
     place_unit(f"C_{cid}", "C", x, z, yaw, False, y0)
+
+for lid, key, x, z, elev, target, arm in PARK_SITE:           # 园内 7 座 (烟花 v2.8): 不镜像
+    place_park(lid, key, x, z, elev, target, arm)
 
 bpy.context.view_layer.update()   # 父子变换要过一次依赖图, matrix_world 才是位姿后的值
 
@@ -516,8 +729,9 @@ for uid, key, anchor, parts, tubes, mirror, z0 in placed:
         if not (name.endswith("_shell") or "_bore" in name):
             problems.append(f"管口不是开膛: {t['tag']} @ {uid} 命中 {name or 'nothing'}")
         e = degrees(asin(t["axis"].z))
-        if abs(e - ELEV[key]) > 0.05:
-            problems.append(f"管仰角不对: {t['tag']} {e:.2f}° (应为 {ELEV[key]}°)")
+        e0 = UNIT_ELEV[uid] if uid in UNIT_ELEV else ELEV[key]   # 门口: 按型号; 园内: 按座 (同一型号的仰角可以不同)
+        if abs(e - e0) > 0.05:
+            problems.append(f"管仰角不对: {t['tag']} {e:.2f}° (应为 {e0}°)")
 ct = [(uid, anchor.location.x * (-1 if mirror else 1), -anchor.location.y, radii[uid]) for uid, key, anchor, parts, tubes, mirror, z0 in placed]
 for i in range(len(ct)):
     for j in range(i + 1, len(ct)):
@@ -535,6 +749,8 @@ assert not problems, "自检没过 (见 GL_PROBLEM)"
 # ----------------------------------------------------------------- 管口清单 (app 坐标) ---
 tubes_out, units_out, circles, lights = [], [], [], []
 for uid, key, anchor, parts, tubes, mirror, z0 in placed:
+    if uid in UNIT_ELEV:                                         # 园内 7 座记在 launchers 里 (见下), 不进门口的 tubes / units / circles
+        continue
     mw = anchor.matrix_world
     rot = mw.to_3x3()
     for k, t in enumerate(tubes):
@@ -563,6 +779,21 @@ for uid, key, anchor, parts, tubes, mirror, z0 in placed:
         lc = mw @ Vector((0, 0, 4.07))
         lights.append({"x": round(lc.x * (-1 if mirror else 1), 3), "y": round(lc.z, 3), "z": round(-lc.y, 3), "color": "#FFD9A8",
                        "intensity": 55, "distance": 28, "decay": 2, "tag": f"GL_{uid}", "key": "parkLampLight"})
+
+# 园内 7 座: 字段沿用旧 colliders.json 的 launchers (id / kind / x / z / dx / dz / mz —— 运行时按数组下标取), 另加 tubes (管口 / 管轴 / 管口半径)、
+# 碰撞圆半径 r (main.js 并进 park.circles, 无限高阻挡, 同旧版) 与管仰角 elev。dx/dz = 管轴的水平方向 (朝礼花炸点或园心); mz = 各管管口高的平均
+launchers_out = []
+for uid, key, anchor, parts, tubes, mirror, z0 in placed:
+    if uid not in UNIT_ELEV:
+        continue
+    mw, rot = anchor.matrix_world, anchor.matrix_world.to_3x3()
+    tb = [{"id": f"{uid}_{t['role']}{k}", "role": t["role"], "muzzle": to_app(mw @ t["muzzle"], False),
+           "axis": to_app((rot @ t["axis"]).normalized(), False), "r": t["r"]} for k, t in enumerate(tubes)]
+    hx, hz = to_app((rot @ tubes[0]["axis"]).normalized(), False)[::2]   # 管轴的水平分量 → 单位向量 (管轴本身带竖直分量, 不能直接当 dx / dz)
+    hn = hypot(hx, hz)
+    launchers_out.append({"id": uid, "kind": PARK_KIND[key], "type": key, "x": round(mw.translation.x, 3), "z": round(-mw.translation.y, 3),
+                          "dx": round(hx / hn, 4), "dz": round(hz / hn, 4), "mz": round(sum(t["muzzle"][1] for t in tb) / len(tb), 4), "elev": UNIT_ELEV[uid],
+                          "r": radii[uid], "tubes": tb})
 
 # ----------------------------------------------------------------- 按材质合并 (bpy.data 直合, 世界坐标; 西翼关于 x = 0 镜像 + 翻面序, 名牌 UV 同步翻转) ---
 groups, n_parts = {}, 0
@@ -620,10 +851,10 @@ for mat_name in sorted(per_mat, key=lambda k: -per_mat[k][2]):
     v, f, t, n = per_mat[mat_name]
     print(f"  {mat_name}: verts={v} faces={f} tris={t} parts={n}", flush=True)
 print(f"GL_PARTS {n_parts} -> {len(groups)} meshes, {n_tri} tris", flush=True)
-assert len(groups) <= 36 and n_tri <= 150000, f"预算: 网格 {len(groups)} (≤ 36) / 三角面 {n_tri} (≤ 150000)"
+assert len(groups) <= 36 and n_tri <= 200000, f"预算: 网格 {len(groups)} (≤ 36) / 三角面 {n_tri} (≤ 200000; 门口 v2.7 是 13.9 万, 园内 7 座约 4 万)"
 
 # ----------------------------------------------------------------- 导出 + 清单 ---
-glb = HERE / "gate_launchers.glb"
+glb = HERE / "launchers.glb"
 try:
     bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB", export_apply=True)
 except (TypeError, RuntimeError):
@@ -631,12 +862,15 @@ except (TypeError, RuntimeError):
 print("GLB_EXPORTED", glb.stat().st_size, "bytes", flush=True)
 
 manifest = {
-    "version": 1,
-    "note": "门口花火阵 (第二种塔顶大秀「和风·菊」的实体发射器, app 坐标; model/gate_launchers/gate_launchers.py 生成, 勿手改)。"
-            "tubes = 每根管的管口位置 muzzle [x, 高, z]、管轴方向 axis (单位向量, 朝管口外) 与管口半径 r; 游戏里弹沿管轴出膛、升到最高点炸。"
-            "units = 发射器单元 (r = 碰撞圆半径); circles = 碰撞圆 (缺省为无限高阻挡; 带 y0/y1 的只在脚底高度落在这一带才推挤, 同 colliders_tower.json); "
-            "emitters = 地面喷泉 / 金喷泉; consoles = 点火台 (y = 所在地面高); lights = 清单灯 (并入 colliders.json 的 lights)。"
-            "西翼是东翼关于 x = 0 的镜像。",
+    "version": 2,
+    "note": "烟花发射器 (全园一份; app 坐标; model/firework_launchers/launchers.py 生成, 勿手改)。"
+            "门口花火阵 (第二种大秀「和风·菊」的实体发射器): tubes = 每根管的管口位置 muzzle [x, 高, z]、管轴方向 axis (单位向量, 朝管口外) 与管口半径 r, "
+            "游戏里弹沿管轴出膛、升到最高点炸; units = 发射器单元 (r = 碰撞圆半径); circles = 碰撞圆 (缺省为无限高阻挡; 带 y0/y1 的只在脚底高度落在这一带才推挤, "
+            "同 colliders_tower.json); emitters = 地面喷泉 / 金喷泉; consoles = 点火台 (y = 所在地面高); lights = 清单灯 (并入 colliders.json 的 lights)。"
+            "西翼是东翼关于 x = 0 的镜像。"
+            "launchers = 园内 7 座 (自动烟花 / F 点射 / 到顶礼花 / 经典大秀近层; 烟花 v2.8 起与门口同一份资产): id / kind (A 牡丹 / B 垂柳 / C 椰芯) / x, z (座心) / "
+            "dx, dz (管轴的水平方向) / mz (管口高) 沿用旧 colliders.json 与 salute_launcher.json 的字段; r = 碰撞圆半径 (main.js 并进 park.circles); "
+            "elev = 管仰角 (度); tubes = 每根管的 id / role / muzzle / axis / r —— 常规弹严格沿管轴出膛 (多管的轮换), 礼花从管口出膛、落点不变。",
     "units": units_out,
     "tubes": tubes_out,
     "emitters": [{"id": f"fan{i + 1}_{s}", "type": "fan", "x": (x if s == "E" else -x), "z": z} for s in ("W", "E") for i, (x, z) in enumerate(FANS)]
@@ -644,8 +878,12 @@ manifest = {
     "consoles": [{"id": cid, "x": x, "z": z, "y": y0} for cid, x, z, y0, yaw in CONSOLES],
     "lights": lights,
     "circles": circles,
+    "launchers": launchers_out,
     "asset": {"meshes": len(groups), "tris": n_tri, "selfcheck": {"emissive_parts": n_checked, "problems": len(problems)}},   # 建资产时的自检结果 (scripts/verify_launchers.mjs 读)
 }
-(HERE / "colliders_gate_launchers.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-print("COLLIDERS_WRITTEN tubes", len(tubes_out), "units", len(units_out), "emitters", len(manifest["emitters"]), "lights", len(lights), "circles", len(circles), flush=True)
+(HERE / "colliders_launchers.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+print("COLLIDERS_WRITTEN tubes", len(tubes_out), "units", len(units_out), "emitters", len(manifest["emitters"]), "lights", len(lights), "circles", len(circles),
+      "launchers", len(launchers_out), "park_tubes", sum(len(l["tubes"]) for l in launchers_out), flush=True)
 print("GL_RADII", " ".join(f"{uid}={radii[uid]:.2f}" for uid in ("K_E", "R_E", "KA_E", "H_E", "Y2_E", "S_E", "Y1_E", "U_E", "A_E", "F1_E", "geyser1_E")), flush=True)
+print("PARK_RADII", " ".join(f"{l['id']}={l['r']:.2f}" for l in launchers_out), flush=True)
+print("PARK_MUZZLES", " ".join(f"{l['id']}:{l['elev']:.0f}° mz{l['mz']:.3f} aim({l['dx']:.3f},{l['dz']:.3f})" for l in launchers_out), flush=True)

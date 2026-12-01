@@ -2,7 +2,7 @@
 // v2.6 (2026-11-30) 开场重构: 地面喷泉与金喷泉改由 fx/fw_ground.js 画 —— 颗粒沿直线发散、任何时刻只有一段亮、到尽头就熄 (用户三轮定调, 规则见那边)。
 //   开场一排自西向东「橙扇 金扇 橙扇 金扇 金扇 橙扇 金扇 橙扇」大小相间, 高度是第一版的 2 倍 (约 7.2 米); 出束频率 / 喷口火光 / 地面照明 / 烟 / 收尾白闪
 //   都在那边按花型给, 这里只排「几点点着哪个、喷多久」。一朵一朵的大弹出膛时带升空亮柱 (fireworks.js 的花型带 tracer, 经 onAscent 交给那边)。
-// v2.5: 发射点从「园外的虚拟发射点」改成大门口的实体发射阵 (model/gate_launchers → gate_launchers.glb + 清单):
+// v2.5: 发射点从「园外的虚拟发射点」改成大门口的实体发射阵 (v2.8 起资产在 model/firework_launchers → launchers.glb + 清单):
 //   主路两侧各一翼, 9 种发射器 90 根管, 每一发从看得见的管口沿管轴出膛, 升到最高点炸。固定场地, 不再随视线转。
 //   两个点火台: 大门里侧 (固定放这一场) + 缠魂塔环廊 (设置「大秀曲目」选它时)。站位 / 互斥状态机 / 提示在 fw_show_core.js。
 // 结构照视频 (时间从点火算起, 视频的 1.2 秒 = 0):
@@ -66,7 +66,7 @@ const burstAz = (t, T) => {   // 从这根管飞 T 秒的炸点, 在大门看来
   return (Math.atan2(t.x + reach * Math.sin(t.yaw) - VIEW.x, VIEW.z - (t.z - reach * Math.cos(t.yaw))) * 180) / Math.PI;
 };
 
-// site = 门口花火阵的清单 (model/gate_launchers/colliders_gate_launchers.json, main.js 并进 park.gate); 不传就从 park.gate 取
+// site = 门口花火阵的清单 (model/firework_launchers/colliders_launchers.json, 烟花 v2.8 起园内 7 座也在这一份里; main.js 并进 park.gate); 不传就从 park.gate 取
 export function createFireworkShowJp({ fireworks, fwTrails, fwGround, player, park, camera, getState, hud, site: siteIn }) {
   const site = siteIn ?? park?.gate ?? null;
   const noop = { update() {}, prompt: () => null, trigger: () => false, applySettings() {}, at: () => false, state: { phase: "idle" },

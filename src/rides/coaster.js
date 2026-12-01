@@ -133,7 +133,7 @@ export async function createCoaster(scene, manager) {
 
   // 提升平顶 = 过山车最高处: 与最高点同高 (±1cm) 的连续段, 取两端中点 / 水平前进方向 / 该处车速。
   // 地标礼花用它定炸点 (平顶中点前方 COASTER_OUT 米) 和到顶同步时机 —— 判据与
-  // model/firework_launcher/salute_launcher.py 一致 (那边据此定新发射架的炮口朝向), 改这里要同步改那边
+  // model/firework_launchers/launchers.py 一致 (那边据此定 L7 发射架的管口朝向), 改这里要同步改那边
   let crest = null;
   {
     let ymax = -Infinity, ci0 = 0;

@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 烟花发射器 · 名牌图集 (launcher_kit 的 lamp_plate / 点火台用; 每个型号一块「花名」名牌, 吊在挑臂灯下)
-Run (系统 Python, 需要 Pillow): python model/gate_launchers/make_tags.py   -> model/gate_launchers/tags.png
+Run (系统 Python, 需要 Pillow): python model/firework_launchers/make_tags.py   -> model/firework_launchers/tags.png
 一张横条图集, 每格 256x340 一块竖长名牌: 象牙底 + 鎏金双线框 + 顶上一枚小新月 + 墨色简体花名 (单字大, 双字上下排)。
 发光材质把它同时当底色和自发光贴图 —— 夜里象牙面微微亮、字是暗的, 靠近了读得出是哪种花型的发射器。
-格子顺序 TAGS 是 launcher_kit.py 与本脚本共用的契约, 改了要两边一起改 (门口各型号 12 格 + 点火台 1 格)。
+格子顺序 TAGS 是 launcher_kit.py 与本脚本共用的契约, 改了要两边一起改 (门口各型号 12 格 + 园内三型的 2 格 + 点火台 1 格, 共 15 格)。
 全中文 (DESIGN.md: 全站文案中文) —— v2.5 的日文汉字行灯 (菊 / 滝 / 紅 / 閃 / 噴 …) 在 2026-12-01 的造型重做里换掉了。
 """
 import os
@@ -12,7 +12,7 @@ import sys
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TAGS = ["巨菊", "芯", "牡丹", "金菊", "瀑布", "银柳", "金椰", "银雨", "红星", "白闪", "喷泉", "金泉", "点火"]
+TAGS = ["巨菊", "芯", "牡丹", "金菊", "瀑布", "银柳", "金椰", "银雨", "红星", "白闪", "喷泉", "金泉", "垂柳", "椰芯", "点火"]
 CW, CH = 256, 340            # 竖长格 (名牌宽高比 0.26 : 0.34)
 IVORY, GOLD, INK = "#EDE3CB", "#C9A227", "#1C1626"
 

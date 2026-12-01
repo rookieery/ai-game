@@ -21,7 +21,7 @@ const TOWER_INTERVAL = 18;   // 塔顶驻留期间两发的最小间隔（秒, �
 const TOWER_R = 6.4;         // 算「在塔顶」的范围: 环廊外缘 5.6m + 余量
 const TOWER_OUT = 16;        // 塔顶炸点离塔轴的水平距离（正东: 正对环廊东侧长椅, 也是发射架 L2 所在的方向）
 const WHEEL_OUT = 18;        // 摩天轮炸点在顶舱正前方的水平距离
-const COASTER_OUT = 16;      // 过山车炸点在平顶中点前方（沿前进方向）的水平距离 —— 须与 salute_launcher.py 一致（那边定炮口朝向）
+const COASTER_OUT = 16;      // 过山车炸点在平顶中点前方（沿前进方向）的水平距离 —— 须与 model/firework_launchers/launchers.py 一致（那边定 L7 的管口朝向）
 
 const UP = new THREE.Vector3(0, 1, 0);
 
