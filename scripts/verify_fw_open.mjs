@@ -11,7 +11,9 @@
 //       ONLY=A,B,C,D,E,F 单段重跑, 约 7 分钟。帧率那几项对机器上别的负载敏感 (同 verify_fw_show): 空场帧间隔自己就在抖时会报「测量环境」不可信
 // 变异测试 (2026-11-30): 用 page.route 把 dev 服务器吐出的 fw_ground.js 改一行, 不动仓库里的文件, 对应的判据应当挂:
 //   MUT = wind (亮划加蜿蜒) | tail (金扇的亮划拖长: 头身后 0.6 秒内全亮) | solid (亮划不断颗粒) | drop (重力 ×60: 往回垂) | linger (寿命 ×3) | short (高度 1 倍)
-//        | notracer (不出亮柱) | nolight (地面照明关) | nosmoke (不出烟)      用法: MUT=wind ONLY=B node scripts/verify_fw_open.mjs
+//        | notracer (不出亮柱) | nolight (地面照明关) | nosmoke (不出烟) | smokelit (火灭后烟还亮 0.6 秒)      用法: MUT=wind ONLY=B node scripts/verify_fw_open.mjs
+// 像素判据的三处量法 2026-12-02 按实测的自然范围改过 (B5 / B6 / C3·C4, 各自的说明写在判据旁边), 阈值都没放宽:
+//   取证台藏掉星空 (B5 的采样窗被星星压住) / B6 每束只出 1 颗 + 整条剖面计入 (4 颗叠加的剖面倍数随相对位置变) / 「被火光照亮」= 加了烟的像素自己偏暖 (灰烟挡在偏蓝背景前不算)
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 
@@ -47,6 +49,9 @@ async function openPage(ctxOpts, hideHud) {
     notracer: ["if (!e?.tracer || !(TR.bright > 0)) return false;", "return false;"],
     nolight: ["l.intensity = w * 1.35 * brightK;", "l.intensity = 0;"],
     nosmoke: ["smokeK = Math.min(2, Math.max(0, (s.fireworkSmoke ?? 100) / 100));", "smokeK = 0;"],
+    // 火灭之后烟还亮 0.6 秒 (只动烟的颜色, 喷口火光照常熄): C4「火灭了烟先失去照明」要抓的那一种
+    smokelit: ["P.amber[0] * L + 0.16 * W) * al, (P.gray[1] + P.amber[1] * L + 0.15 * W) * al, (P.gray[2] + P.amber[2] * L + 0.13 * W) * al",
+      "P.amber[0] * (L + (p.home && p.home.offAt !== undefined && now < p.home.offAt + 0.6 ? 0.5 : 0)) + 0.16 * W) * al, (P.gray[1] + P.amber[1] * (L + (p.home && p.home.offAt !== undefined && now < p.home.offAt + 0.6 ? 0.5 : 0)) + 0.15 * W) * al, (P.gray[2] + P.amber[2] * (L + (p.home && p.home.offAt !== undefined && now < p.home.offAt + 0.6 ? 0.5 : 0)) + 0.13 * W) * al"],
   }[process.env.MUT];
   if (MUT) {
     const mod = await (await fetch(`${BASE_URL}/src/fx/fw_ground.js`)).text();
@@ -91,6 +96,10 @@ async function rig(pg) {
   await pg.evaluate(() => {
     const g = window.__game, fw = g.fireworks, gr = g.fwGround;
     g.player.update = () => {};
+    // 星空 (1400 颗, 每次开页面重新随机, 亮度 212) 不是这一页的被测对象: 「有 − 无」两张里它互相抵消, 只会触发「背景 ≥ 110 不采 / 记 NaN」——
+    // 2026-12-01 的回归里 B5 因此被剔掉 2 颗粒子 (诊断副本 10 遍: 4 遍各被星星压住 1 颗), B6 的剖面也会被截断。取证台 (B / C / D 共用) 全程藏掉它
+    // (藏掉后 B5 采样窗的背景亮度最大 43.7, 页内重复 30 次都是 8/8)
+    g.scene.traverse((o) => { if (o.isPoints && o.renderOrder === -1 && o.material?.isPointsMaterial) o.visible = false; });
     g.camera.updateMatrixWorld(true);
     window.__origFw = fw.update; window.__origGr = gr.update;
     window.__clock = performance.now() / 1000;
@@ -182,17 +191,20 @@ const profile = (pg, pairImgs, segs) => pg.evaluate(async ([on, off, segs, loadS
     return { i: q.i, v };
   });
 }, [...pairImgs, segs, LOAD_SRC]);
-// 颗粒感的大小: 亮划上的起伏是不是落在「颗粒周期」上。取亮划里亮度 ≥ 各自峰值的 35% 的最长一段 (≥ 40 个采样点), 除以自己的滑动平均 (窗 = 一个周期)
-//   得到归一化起伏, 在颗粒周期 ±25% 的频段里取功率, 除以邻频 (周期的 0.3–0.55 倍与 1.6–3 倍) 的功率 → 倍数。实心线的起伏只有细线的锯齿, 没有哪个频段突出 (≈ 1)
+// 颗粒感的大小: 一颗粒子的亮划上, 起伏是不是落在「颗粒周期」上。取亮划里亮度 ≥ 各自峰值的 8% 的最长一段 (≥ 60 个采样点, 即几乎整条剖面), 除以自己的
+//   滑动平均 (窗 = 一个周期) 得到归一化起伏, 在颗粒周期 ±25% 的频段里取功率, 除以邻频 (周期的 0.3–0.55 倍与 1.6–3 倍) 的功率 → 倍数。
+//   实心线的起伏只有细线的锯齿, 没有哪个频段突出 (≈ 1)。
+//   (2026-12-02 改: 第一版是「≥ 峰值 35% 的最长一段 ≥ 40 点」—— 单颗粒子的亮划从头往尾按指数衰减 (橙扇: 头身后 0.04 秒后按 0.1 秒的时常衰减),
+//    0.15 秒的剖面里尾端只有峰值的 1/4.5–1/6, 那个门槛只留下靠近头的一小截; 而当时量的是一束里叠在一起的 4 颗, 有效段是它们互相填补出来的, 倍数随相对位置变)
 const BEAD_PX = (0.22 * 1653) / 24;   // 颗粒周期在画面上的像素: 路上每 0.22 米一颗 (0.11 米 × 高度倍率 2), 24 米外 (4K@150%, 焦距 1653 像素)
 function beadRatio(v) {
   const hi0 = Math.max(...v.map((x) => (Number.isFinite(x) ? x : 0)));
   let lo = -1, best = 0, a = -1, n = 0;
-  for (let k = 0; k <= v.length; k++) {   // 最长的一段连续 ≥ 峰值 35% 的区间 [a, a + n)
-    const ok = k < v.length && Number.isFinite(v[k]) && v[k] >= 0.35 * hi0;
+  for (let k = 0; k <= v.length; k++) {   // 最长的一段连续 ≥ 峰值 8% 的区间 [a, a + n)
+    const ok = k < v.length && Number.isFinite(v[k]) && v[k] >= 0.08 * hi0;
     if (ok) { if (a < 0) a = k; n++; } else { if (n > best) { best = n; lo = a; } a = -1; n = 0; }
   }
-  if (best < 40) return { r: NaN, n: best };
+  if (best < 60) return { r: NaN, n: best };
   const seg = v.slice(lo, lo + best), half = Math.round(BEAD_PX / 2), N = seg.length;
   const env = seg.map((_, k) => { let t = 0, c = 0; for (let j = Math.max(0, k - half); j <= Math.min(N - 1, k + half); j++) { t += seg[j]; c++; } return t / c; });
   const m = seg.map((x, k) => x / env[k] - 1);
@@ -226,7 +238,11 @@ const regionCount = (pg, pairImgs, quad, thr = 12) => pg.evaluate(async ([on, of
     area++;
     const a = px(A, x, y), b = px(B, x, y), dl = lum(a) - lum(b);
     if (dl > thr) n++;                                         // 有烟 (亮过背景)
-    if (dl > thr && a[0] - b[0] - (a[2] - b[2]) > 8) warm++;   // 被火光照亮 (琥珀色: 红比蓝多)
+    // 被火光照亮 (琥珀色): 加了烟的这个像素自己就偏暖 (r − b > 8)。
+    // (2026-12-02 改: 第一版是「加了烟后红比蓝比无烟时多涨 8」—— 中性的灰烟挡在偏蓝的月光背景前也满足; 火灭之后这类像素仍占峰值的 4%–30% (随烟团的随机位置变),
+    //  C4 的「≤ 峰值的 25%」约一成的遍数会挂。诊断里旧定义算作暖色的像素 95%–98% 背景偏蓝 (b − r ≈ 35), 像素自己却是偏蓝的。
+    //  改成「像素自己偏暖」: 峰值 1.68–2.79 万, 火灭 0.4 秒后占峰值的 5%–10%)
+    if (dl > thr && a[0] - a[2] > 8) warm++;
   }
   return { n, warm, area };
 }, [...pairImgs, quad, thr, LOAD_SRC]);
@@ -375,9 +391,12 @@ if (["B", "C", "D"].some((k) => ONLY.has(k))) {
       `${used} 颗 (画面内 ${pick1.n}): 亮划 ${lit}, 直线 ${straight}, 身后暗 ${dark} | 头/后0.025/后0.045 两侧 后0.3秒 喷口上: ${dbg1.join(" ; ")}`);
     await reset(p4);
 
-    // ---- 像素: 颗粒感 —— 橙扇的亮划长 (0.3 秒), 沿亮划取剖面, 看起伏是不是落在颗粒周期上。12 束各走一条射线 (自竖直 ±55°, 每 10° 一条) ----
-    const RAYS_S = Array.from({ length: 12 }, (_, i) => [-55 + 10 * i, 0]);
-    await p4.evaluate((RAYS_S) => { const g = window.__game, q = window.__at(24, -3, 0); window.__tB = window.__clock; g.fwGround.spawn({ kind: "fanS", x: q.x, y: q.y, z: q.z, n: RAYS_S.length, t: window.__tB, rays: RAYS_S }); }, RAYS_S);
+    // ---- 像素: 颗粒感 —— 橙扇的亮划长 (0.3 秒), 沿亮划取剖面, 看起伏是不是落在颗粒周期上。16 束各走一条射线 (自竖直 ±55°), **每束只出 1 颗** (single) ----
+    //      (2026-12-02 改: 第一版不加 single, 每束出 4 颗速度略不同的粒子、叠在同一条射线上 —— 剖面是 4 条亮划的叠加, 倍数随它们的相对位置变:
+    //       48 段里只有 13–25 段可用, 「≥ 3 倍」的占比 69%–100%, 判据 (≥ 12 段、≥ 75%) 被咬到约一成的遍数。
+    //       每束 1 颗之后每段剖面就是一颗粒子自己的亮划: 16 段全可用, 倍数 5–60 (中位约 30); 实心线的变异下 ≥ 3 倍的只有 0–31%)
+    const RAYS_S = Array.from({ length: 16 }, (_, i) => [-55 + (110 * i) / 15, 0]);
+    await p4.evaluate((RAYS_S) => { const g = window.__game, q = window.__at(24, -3, 0); window.__tB = window.__clock; g.fwGround.spawn({ kind: "fanS", x: q.x, y: q.y, z: q.z, n: RAYS_S.length, t: window.__tB, rays: RAYS_S, single: true }); }, RAYS_S);
     await step(p4, 1 / 60, 24);
     const pick2 = await p4.evaluate(() => {
       const g = window.__game, age = 0.4, all = g.fwGround.strands(window.__tB + age), W = window.__W, H = window.__H, P = window.__posAt, pr = window.__proj, segs = [];
@@ -391,9 +410,9 @@ if (["B", "C", "D"].some((k) => ONLY.has(k))) {
     const cnt = (await profile(p4, await pair(p4, {}, { strands: true }), pick2)).map((r) => beadRatio(r.v)).filter((q) => Number.isFinite(q.r)).map((q) => q.r);
     const hist = { "≥5": 0, "3–5": 0, "2–3": 0, "<2": 0 };
     for (const r of cnt) hist[r >= 5 ? "≥5" : r >= 3 ? "3–5" : r >= 2 ? "2–3" : "<2"]++;
-    check("B6 颗粒感: 亮划不是实心线 —— 橙扇 0.4 秒时沿各走一条射线的亮划取「有 − 无」剖面 (头身后 0.02–0.17 秒走过的一段), 起伏落在颗粒周期 (约 15 像素) 上的功率 ≥ 邻频的 3 倍 (≥ 75% 的亮划; 实测 3–50 倍, 九成以上过线); 实心线只有细线的锯齿, 没有哪个频段突出 (邻频之比在 1 上下)",
+    check("B6 颗粒感: 亮划不是实心线 —— 橙扇 0.4 秒时沿各走一条射线的 16 颗粒子 (每束 1 颗) 取「有 − 无」剖面 (头身后 0.02–0.17 秒走过的一段), 起伏落在颗粒周期 (约 15 像素) 上的功率 ≥ 邻频的 3 倍 (≥ 12 段剖面可用、其中 ≥ 75% 过线; 实测 16 段全可用、倍数 5–60 中位约 30); 实心线只有细线的锯齿, 没有哪个频段突出 (邻频之比在 1 上下, 过线的 0–31%)",
       cnt.length >= 12 && cnt.filter((r) => r >= 3).length >= 0.75 * cnt.length,
-      `${cnt.length} 段剖面: 倍数分布 ${JSON.stringify(hist)}`);
+      `${cnt.length} 段剖面: 倍数分布 ${JSON.stringify(hist)} (最小 ${cnt.length ? Math.min(...cnt).toFixed(1) : "-"}, 中位 ${cnt.length ? cnt.slice().sort((a, b) => a - b)[cnt.length >> 1].toFixed(1) : "-"})`);
     await reset(p4);
   }
   p4BCD = p4;
@@ -444,10 +463,10 @@ if (ONLY.has("C")) {
   const cLate = await smokeAt();
   const twLate = await p4.evaluate(() => { const q = window.__game.fwGround.stats(); return { tw: q.twinkles, on: q.on, lit: q.lit, puffs: q.puffs }; });
   const fmt = (c) => `${c.warm} / 有烟 ${c.n} (区域 ${c.area})`;
-  check("C3 被火光照亮的烟 (设置「烟花烟雾」100%): 点着 2 秒时喷泉下风处 (东侧 4 米 × 高 3.7 米的立面) 被火光照亮的琥珀色烟 ≥ 8000 个采样 (「有烟 − 无烟」> 12 且偏暖), 烟团 20–40 团 (一个金扇每秒 15 团)",
+  check("C3 被火光照亮的烟 (设置「烟花烟雾」100%): 点着 2 秒时喷泉下风处 (东侧 4 米 × 高 3.7 米的立面) 被火光照亮的琥珀色烟 ≥ 8000 个采样 (「有烟 − 无烟」> 12 且这个像素自己偏暖; 实测 1.68–2.79 万), 烟团 20–40 团 (一个金扇每秒 15 团)",
     p2.puffs >= 20 && p2.puffs <= 40 && c2.warm >= 8000,
     `2.0 秒: 被照亮 ${fmt(c2)}, 烟团 ${p2.puffs}`);
-  check("C4 火灭了烟先失去照明、再散掉, 白闪余烬也灭: 停火星 0.4 秒时烟团还在 (≥ 六成) 但已经不被照亮 (偏暖的像素 ≤ 峰值的 25%), 扇面里有白闪余烬 (> 0 颗); 2.8 秒时烟团 0、余烬 0 颗、喷口火光与地面照明都熄",
+  check("C4 火灭了烟先失去照明、再散掉, 白闪余烬也灭: 停火星 0.4 秒时烟团还在 (≥ 六成) 但已经不被照亮 (偏暖的像素 ≤ 峰值的 25%; 实测 5%–10%), 扇面里有白闪余烬 (> 0 颗); 2.8 秒时烟团 0、余烬 0 颗、喷口火光与地面照明都熄",
     c2.warm >= 8000 && twMid.puffs >= 0.6 * p2.puffs && cEnd.warm <= 0.25 * c2.warm && twMid.twinkles > 0 && twLate.puffs === 0 && twLate.tw === 0 && twLate.on === 0 && twLate.lit === 0,
     `停火星后 0.4 秒: 被照亮 ${fmt(cEnd)} (烟团 ${twMid.puffs}, 余烬 ${twMid.twinkles} 颗); 2.8 秒: ${fmt(cLate)} (烟团 ${twLate.puffs}), 余烬 ${twLate.tw} 颗, 亮着的灯 ${twLate.lit}`);
   await setS(p4, "fireworkSmoke", 0);
