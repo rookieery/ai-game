@@ -339,6 +339,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   let onRibbons = null;  // 拖尾花型的钩子 (v2.4, fx/fw_trails.js): 线型花型爆裂时把炸点 / 口径 / 花型交过去 (同上, 单独走这一个)
   let onLaunch = null;    // 取证钩子: 每次出膛回调 { t, x, y, z, kind, recipe, aimed, show, T }
   let onAscent = null;    // 升空亮柱的钩子 (v2.6, fx/fw_ground.js): 定向弹出膛时回调 { t, x, y, z, vx, vy, vz, T, recipe, tracer, show } (单独走这一个, 验收会改写上面的 onLaunch)
+  let onMuzzle = null;    // 状态环的钩子 (v2.9, fx/fw_status.js): 每根管出膛时回调 { t, tid, lid, x, y, z } —— tid = 管号, lid = 园内发射架的下标 (门口的管 / 没有管 = null)。
+                          //   也单独走这一个: 取证要出膛事件请用 onLaunch, 别改写它 (改写了发射器的状态环就不亮了)
   let overflow = 0;       // 池子真满时覆写存活粒子的累计数（取证用, 正常为 0）
   let salutesQueued = 0;  // 已入列的地标礼花累计数（取证用: 每轮秀后排了几发）
   let regularOn = true;   // 设置「普通烟花」: 自动烟花 / F 点射 / 到顶礼花的总开关（在飞的弹照常烧完; 不影响大秀）
@@ -460,7 +462,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
   // 发射架的弹: recipeId 省略 = 发射架自己的型号（F 点射 / 地标礼花 / 常规秀里没抽到新花型的弹）; 给了 = 用新花型炸开
   function launchShell(lid, aim, recipeId) {
     const L = launchers[lid];
-    if (L) launchFrom(L, aim, recipeId, false);
+    if (L) launchFrom(L, aim, recipeId, false, lid);
   }
 
   // 园内发射架的这一发从哪根管出 (v2.8): 清单里每座带 tubes [{ id, muzzle, axis, r }], 多管的每次轮换一根;
@@ -475,7 +477,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
 
   // 发一发: L = 发射架表里的一项, 或大秀的园外虚拟发射点 (fx/fw_show.js; 没有模型, 只用它的位置);
   // aim = 定向炸点 (省略 = 发射架的常规弹道); show = 大秀的弹 (不受「普通烟花」开关约束, 互斥由大秀的状态机保证)
-  function launchFrom(L, aim, recipeId, show) {
+  function launchFrom(L, aim, recipeId, show, lid = null) {   // lid = 园内发射架的下标 (只带给状态环的钩子, 可以没有)
     const kind = L.kind;
     const colors = pal(kind);
     const color = colors[(Math.random() * colors.length) | 0];
@@ -564,6 +566,8 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     if (audio && voiced("launch", recipe ? recipeOf(recipe) : null)) audio.fireworkLaunch({ ...acoustics(_tp), ascent: asc, endDist: acoustics(_bp).dist, gain: L.gain ?? 1 });
     onLaunch?.({ t: now, x: p.x, y: p.y, z: p.z, kind, recipe, aimed: !!aim, show: !!show, T: asc,
       vx: v.x, vy: v.y, vz: v.z, tid: aim?.tid ?? mt?.id ?? null });   // v2.5: 初速 (取证核对「沿管轴出膛」) 与管号 (v2.8: 园内的管也带)
+    const tid = aim?.tid ?? mt?.id ?? null;
+    if (tid !== null) onMuzzle?.({ t: now, tid, lid: mt ? lid : null, x: p.x, y: p.y, z: p.z });   // 状态环 (v2.9): 这根管出膛了。门口的管 (aim.tube) 没有发射架
   }
 
   // 白热爆闪帧: 数颗超大短命白粒子, 爆裂瞬间的"裂"感
@@ -1071,6 +1075,7 @@ export function createFireworks(scene, { camera, audio, renderer }) {
     get onRibbons() { return onRibbons; },
     set onRibbons(fn) { onRibbons = fn; },
     set onLaunch(fn) { onLaunch = fn; },
+    set onMuzzle(fn) { onMuzzle = fn; },                 // 状态环的专用钩子 (v2.9, fx/fw_status.js): 验收别改写
     // v2.6 升空亮柱 (fx/fw_ground.js): 花型带 tracer 的定向弹出膛时回调
     get onAscent() { return onAscent; },
     set onAscent(fn) { onAscent = fn; },

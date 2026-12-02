@@ -8,7 +8,10 @@
 //                             开膛 (115 根管沿管轴打进去了) / 碰撞 (真实按键: 门口 13 条 + 园内 7 条走线都进不去; 园内的碰撞圆 = 离地 2m 内零件的最大伸出) /
 //                             管口朝向与导演登记的三处炸点一致 / 性能 (发射器网格的 draw call 与三角面) / 不影响别的
 //   C 园内的弹道 (烟花 v2.8)   常规弹 / F 点射从管口严格沿管轴出膛 (出膛点 / 轴向 / 多管轮换 / 炸点高度与漂移) / 地标礼花从管口出膛、落点不变 / 弹道不穿园区物体
-// 用法: GAME_URL=http://127.0.0.1:8765 node scripts/verify_launchers.mjs [输出目录]      ONLY=A,B,C 单段, 全跑约 5 分钟
+//   D 状态环 (烟花 v2.9)      结构 (1 个实例化网格 / 115 个实例 / 不加灯) / 几何与射线 (环盖住资产里的静态发光箍) / 待机色 = 花型色 / 点射一次的白热与装填 /
+//                             专用钩子不靠 onLaunch / 靠近转灵火青 / 不可用熄到 25% / 跟「烟花亮度」滑杆 / 门口逐管余辉 / 只多 1 个 draw call
+//   E 键位条                   补了 F「烟花」
+// 用法: GAME_URL=http://127.0.0.1:8765 node scripts/verify_launchers.mjs [输出目录]      ONLY=A,B,C,D,E 单段, 全跑约 7 分钟
 // 变异 (验证判据真的咬得住; 都不改仓库里的文件, 只用 page.route 拦下 dev 服务器吐出的那一份):
 //   MUT=oldmanifest  清单的门口部分换成 v2.5 的 (git show 39490c3:…): 地面喷泉没有碰撞 → 门口走线进得去
 //   MUT=oldglb       把发射器 glb 换成门口 v2.5 的 (合并网格叫 GL_*): 门口本体近黑 82–99%、识别色 0、开膛 0, 园内 7 座不见
@@ -16,6 +19,9 @@
 //   MUT=shrinkr      清单里园内 7 座的碰撞圆半径减半: B4d 挂 (圆比零件的伸出小)
 //   MUT=nolaunchers  清单里去掉 launchers: 园内 7 座退回兜底表 (没有管、没有碰撞圆)
 //   MANIFEST=<路径>  静态段 (A) 改读另一份清单: 例如把某座的朝向改掉 → A10 / A10b 必须挂
+//   状态环 (拦下 dev 服务器吐出的模块源码改一处; 都用 ONLY=D): MUT=nohook (出膛时不叫钩子 → D3 / D4 / D7 / D8) | nofade (余辉不退 → D3) |
+//     noload (没有装填中变暗 → D3) | nocyan (靠近不转青 → D5) | noblock (不可用不熄 → D6) | noslider (不跟滑杆 → D7) | idlex2 (待机色翻倍 → D2 / D2b) |
+//     noupload (颜色表一帧都不上传 → D2 起全挂) | bandshift (环沿管身挪 12 cm → D1 / D1b / D2b)
 import { chromium } from "playwright";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -23,7 +29,7 @@ import path from "node:path";
 
 const outDir = process.argv[2] ?? "shots/launchers";
 const BASE_URL = process.env.GAME_URL ?? "http://127.0.0.1:8765";
-const ONLY = new Set((process.env.ONLY ?? "A,B,C").split(","));
+const ONLY = new Set((process.env.ONLY ?? "A,B,C,D,E").split(","));
 const MUT = process.env.MUT ?? "";
 mkdirSync(outDir, { recursive: true });
 
@@ -232,6 +238,24 @@ async function openPage(settings) {
   if (["oldmanifest", "shrinkr", "nolaunchers"].includes(MUT)) await pg.route("**/assets/models/colliders_launchers.json", (rt) => rt.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mutManifest()) }));
   if (MUT === "oldglb") await pg.route("**/assets/models/launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: git("model/gate_launchers/gate_launchers.glb") }));
   if (MUT === "noemi") await pg.route("**/assets/models/launchers.glb", (rt) => rt.fulfill({ status: 200, contentType: "model/gltf-binary", body: noemi(rd(`${PUB}/launchers.glb`)) }));
+  // 状态环的变异 (D 段): 拦下 dev 服务器吐出的模块源码, 改一处再吐给页面 —— 不动仓库里的文件
+  const MODMUT = {
+    nohook: ["src/fx/fireworks.js", "if (tid !== null) onMuzzle?.(", "if (false) onMuzzle?.("],
+    nofade: ["src/fx/fw_status.js", "AFTER: 1.5,", "AFTER: 1e9,"],
+    noload: ["src/fx/fw_status.js", 'const loading = park && idle && block === "" && !(fireworks && fireworks.isReady(t.lid));', "const loading = false;"],
+    nocyan: ["src/fx/fw_status.js", "t.lid === nearLid ? CYAN", "t.lid === nearLid ? WHITE"],
+    noblock: ["src/fx/fw_status.js", 'const dim = park && idle && block !== "" ? STATUS.OFF : loading ? STATUS.LOAD : 1;', "const dim = loading ? STATUS.LOAD : 1;"],
+    noslider: ["src/fx/fw_status.js", "brightK = Math.min(2, Math.max(0, (s.fireworkBright ?? 100) / 100));", "brightK = 1;"],
+    idlex2: ["src/fx/fw_status.js", ".multiplyScalar(st.dim);", ".multiplyScalar(st.dim * 2);"],
+    noupload: ["src/fx/fw_status.js", ".fill(-1);", ".fill(NaN);"],
+    bandshift: ["src/fx/fw_status.js", "return { zg: BAND.ZG0 + 2 * lipT + hg / 2,", "return { zg: BAND.ZG0 + 2 * lipT + hg / 2 + 0.12,"],
+  };
+  if (MODMUT[MUT]) {
+    const [f, a, b] = MODMUT[MUT];
+    const mod = await (await fetch(`${BASE_URL}/${f}`)).text();
+    if (!mod.includes(a)) throw new Error(`变异 ${MUT} 的原文没找到: ${a}`);
+    await pg.route(`**/${f}*`, (rt) => rt.fulfill({ status: 200, contentType: "application/javascript", body: mod.replace(a, b) }));
+  }
   pg.on("console", (msg) => { if (msg.type() === "error" && !msg.text().includes("favicon")) errors.push(msg.text()); });
   pg.on("pageerror", (e) => errors.push(String(e)));
   await pg.goto(BASE_URL, { waitUntil: "domcontentloaded" });
@@ -712,6 +736,295 @@ if (ONLY.has("C")) {
   const ctl = await page.evaluate(() => window.__vl.clear([{ id: "ctl", muzzle: [45, 2, -30.5], axis: [-0.6, 0.8, 0], r: 0.1 }]));
   check("C3b 射线自检: 一条故意横穿缠魂塔的假弹道会被同一套射线抓到 (塔身 x ≤ 24 处, 高 20–35 m)", !ctl.error && ctl.hits.length === 1 && +ctl.hits[0][1].d >= 20 && +ctl.hits[0][1].d <= 27 && ctl.hits[0][1].y >= 20 && ctl.hits[0][1].y <= 35,
     ctl.error ?? `抓到 ${ctl.hits.length} 处: ${J(ctl.hits)}`);
+  await page.context().close();
+}
+// ---------------------------------------------------------------------------------------------- D -- 状态环 (烟花 v2.9, 2026-12-02)
+// 每根管一圈贴管身的环 (实例化网格, 1 个 draw call, 不加灯): 待机 = 花型色 / 装填中变暗 / 出膛后白热 1.5 秒退回 / 靠近转灵火青 / 不可用熄到 25% / 白热跟「烟花亮度」。
+// 颜色一律读实例颜色表 (画面上真正用的那份; 线性, 没过色调映射), 时刻用出膛事件的游戏时钟 —— 不靠截图认颜色。
+if (ONLY.has("D")) {
+  const page = await openPage(USER);
+  await rig(page);
+  await page.evaluate(async () => {
+    const g = window.__game;
+    let T = null;
+    try { T = await import("/node_modules/three/build/three.module.js"); } catch (e) { console.warn("[verify_launchers] three import failed", String(e)); }
+    const ringAndLk = () => { const a = []; g.scene.traverse((o) => { if (o.isMesh && (o.name === "FW_StatusRing" || /^LK_/.test(o.name))) a.push(o); }); return a; };
+    window.__st = {
+      col(tid) { const S = g.fwStatus, i = S.tubes.findIndex((t) => t.id === tid), a = S.mesh.instanceColor.array; return [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]]; },
+      geom() {   // 每个实例的位置 / 轴向 / 缩放 (从实例矩阵拆出来)
+        const m = g.fwStatus.mesh, out = [];
+        for (let i = 0; i < m.count; i++) {
+          const M = new T.Matrix4(), p = new T.Vector3(), q = new T.Quaternion(), s = new T.Vector3();
+          m.getMatrixAt(i, M);
+          M.decompose(p, q, s);
+          out.push({ p: p.toArray(), up: new T.Vector3(0, 1, 0).applyQuaternion(q).toArray(), sx: s.x, sy: s.y, sz: s.z });
+        }
+        return out;
+      },
+      cover() {   // 射线: 从管外 6 cm 朝管轴打, 打在环中心的高度上 —— 有环时先碰到的该是状态环 (把资产里那圈静态发光箍从外面盖住了);
+        if (!T) return { error: "no three" };   // 去掉环再打同一条射线, 先碰到的该是 LK_Role_* (静态发光箍) —— 证明环正好压在它上面
+        const S = g.fwStatus, rc = new T.Raycaster(), withRing = ringAndLk(), noRing = withRing.filter((o) => o.name !== "FW_StatusRing");
+        const TB = S.tubes.map((t) => ({ id: t.id, A: new T.Vector3(...t.axis).normalize(), mz: new T.Vector3(...t.muzzle), r: t.r }));
+        const mid = TB.reduce((a, t) => a.add(t.mz), new T.Vector3()).multiplyScalar(1 / TB.length);
+        const res = { ring: 0, role: 0, other: [], n: S.tubes.length };
+        // 射线的起点要落在管外的空处 (转轮炮车的 6 根管挨得近: 朝东的起点会落进邻管的膛里): 候选方向 = 离开各管的平均中心 / +x / −x / +z / −z
+        // 在垂直管轴的平面里的投影, 取第一个「起点附近 (邻管半径 + 2 cm) 没有别的管」的
+        const segDist = (p, t) => { const d = new T.Vector3().subVectors(p, t.mz), k = Math.min(0.1, Math.max(-2.6, d.dot(t.A))); return d.addScaledVector(t.A, -k).length(); };   // 点到管 (管口往后 2.6 m) 的距离
+        g.scene.updateMatrixWorld(true);
+        for (let i = 0; i < TB.length; i++) {
+          const t = TB[i], A = t.A, gme = S.bandOf(t.id), c = t.mz.clone().addScaledVector(A, -gme.zg);
+          const perp = (v) => v.addScaledVector(A, -v.dot(A)).normalize();
+          const cands = [perp(new T.Vector3().subVectors(c, mid)), perp(new T.Vector3(1, 0, 0)), perp(new T.Vector3(-1, 0, 0)), perp(new T.Vector3(0, 0, 1)), perp(new T.Vector3(0, 0, -1))].filter((v) => v.length() > 0.5);
+          let done = false, last = null;
+          for (const rad of cands) {
+            const o = c.clone().addScaledVector(rad, t.r + 0.06);
+            if (!TB.every((u, j) => j === i || segDist(o, u) > u.r + 0.02)) continue;   // 起点附近有别的管 (落进邻管的膛里)
+            rc.set(o, rad.clone().negate());
+            rc.far = t.r + 0.08;
+            const h1 = rc.intersectObjects(withRing, false)[0], n1 = h1 ? h1.object.name : null;
+            rc.set(o, rad.clone().negate());
+            rc.far = t.r + 0.08;
+            const h2 = rc.intersectObjects(noRing, false)[0], n2 = h2 ? h2.object.name : null;
+            last = [n1, n2];
+            if (n1 === "FW_StatusRing" && /^LK_Role_/.test(n2)) { res.ring++; res.role++; done = true; break; }   // 这个方向上: 有环先碰环, 没环先碰静态箍
+          }
+          if (!done) res.other.push([t.id, "找不到能同时打到环和静态箍的方向", last]);
+        }
+        return res;
+      },
+      lights() { const c = {}; g.scene.traverse((o) => { if (o.isLight) c[o.type] = (c[o.type] ?? 0) + 1; }); return c; },
+      async perf(n) {   // 状态环自己占的 draw call / 三角面: 可见 / 藏起来各量 n 帧
+        const info = g.renderer.info, m = g.fwStatus.mesh;
+        const meas = async (vis) => {
+          m.visible = vis; info.autoReset = false; info.reset();
+          await new Promise((res) => { let f = 0; const t = () => (++f >= n ? res() : requestAnimationFrame(t)); requestAnimationFrame(t); });
+          const o = { calls: info.render.calls / n, tris: info.render.triangles / n };
+          info.autoReset = true;
+          return o;
+        };
+        const on = await meas(true), off = await meas(false);
+        m.visible = true;
+        return { on, off, dCalls: on.calls - off.calls, dTris: on.tris - off.tris };
+      },
+    };
+  });
+  const TUBES = await page.evaluate(() => window.__game.fwStatus.tubes.map((t) => ({ id: t.id, role: t.role, muzzle: t.muzzle, axis: t.axis, r: t.r, lid: t.lid })));
+  const ids = TUBES.map((t) => t.id), idx = (id) => ids.indexOf(id);
+  const PARK = TUBES.filter((t) => t.lid !== null), GATE = TUBES.filter((t) => t.lid === null);
+  const lidIdx = await page.evaluate(() => window.__game.fireworks.getLaunchers().map((l) => l.id));
+  const maxErr = (a, b) => Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+  const IDLE = await page.evaluate(() => Array.from(window.__game.fwStatus.mesh.instanceColor.array));   // 进园后、还没点射时的颜色表 = 待机色
+  const idle = (i) => IDLE.slice(i * 3, i * 3 + 3);
+  const cols = () => page.evaluate(() => Array.from(window.__game.fwStatus.mesh.instanceColor.array));
+  const WHITE = 2.4;   // 白热峰值 (fw_status.STATUS.WHITE)
+  const heat = (age) => Math.max(0, 1 - age / 1.5) ** 1.5;
+  const expect = (base, age, k = 1) => base.map((v) => { const pk = v + (WHITE * k - v) * k; return v + (pk - v) * heat(age); });   // 待机色向白热峰值过渡
+
+  // D0 结构
+  await page.waitForFunction(() => window.__game.fwStatus.state.resolved, null, { timeout: 20000 }).catch(() => {});
+  const d0 = await page.evaluate(() => {
+    const g = window.__game, S = g.fwStatus, m = S.mesh;
+    let lk = 0;
+    g.scene.traverse((o) => { if (o.isMesh && /^LK_/.test(o.name)) lk++; });
+    return m ? { name: m.name, inst: m.isInstancedMesh, count: m.count, basic: m.material.isMeshBasicMaterial, hasColor: !!m.instanceColor, tris: m.geometry.index.count / 3, lk, resolved: S.state.resolved, lights: window.__st.lights() } : null;
+  });
+  check("D0 状态环: 场景里有一个实例化网格 FW_StatusRing, 115 个实例 (门口 90 + 园内 25), 不受光的材质 + 每实例颜色, 每个实例 32 个面; 名字不带 LK_ 前缀 (按材质合并的发射器网格仍是 28 个); 花型色已从资产的材质读到",
+    !!d0 && d0.name === "FW_StatusRing" && d0.inst && d0.count === 115 && d0.basic && d0.hasColor && d0.tris === 32 && d0.lk === 28 && d0.resolved, J(d0));
+  const want = jl("scripts/fixtures/lights_v29.json").lights;
+  const sortJ = (o) => J(Object.fromEntries(Object.entries(o).sort()));
+  check("D0b 没有加灯: 场景里的灯与加状态环之前相同 (点光 27 / 平行光 1 / 半球光 1; 对照表 scripts/fixtures/lights_v29.json) —— 冷启动与显卡负担不变的前提",
+    !!d0 && sortJ(d0.lights) === sortJ(want), `${J(d0?.lights)} 对 ${J(want)}`);
+  // D1 几何
+  const geo = await page.evaluate(() => window.__st.geom());
+  const badG = [];
+  TUBES.forEach((t, i) => {
+    const q = geo[i], lipT = 0.012 + 0.022 * t.r, hg = Math.max(0.045, 0.32 * t.r), zg = 0.004 + 2 * lipT + hg / 2, A = t.axis.map((v) => v / Math.hypot(...t.axis));
+    const e = t.muzzle.map((v, k) => v - A[k] * zg);
+    const err = Math.max(maxErr(q.p, e), maxErr(q.up, A), Math.abs(q.sx - (t.r + 0.010)), Math.abs(q.sz - (t.r + 0.010)), Math.abs(q.sy - (hg + 0.004)));
+    if (err > 1e-4) badG.push([t.id, +err.toFixed(5)]);
+  });
+  check("D1 几何: 115 个实例逐一核对 —— 环心 = 管口沿管轴往下 (0.004 + 2 × 唇厚 + 箍高 / 2), 环轴 = 管轴, 半径 = 管口半径 + 1 cm, 高 = 箍高 + 4 mm (与资产里唇下发光箍同一个式子, 误差 ≤ 1e-4)",
+    geo && geo.length === 115 && badG.length === 0, `不对的 [${J(badG.slice(0, 4))}]`);
+  const cov = await page.evaluate(() => window.__st.cover());
+  check("D1b 环盖住了静态发光箍: 115 根管各从管外朝管轴打射线 (打在箍中心的高度; 逐个方向试到能同时打到为止 —— 转轮炮车齿盘那一侧, 环和静态箍一起被齿盘挡住) —— 有环时先碰到状态环, 去掉环后先碰到的是 LK_Role_* (资产里那圈静态发光箍)",
+    !cov.error && cov.ring === 115 && cov.role === 115 && cov.other.length === 0, cov.error ?? `环 ${cov.ring} / 静态箍 ${cov.role} / 115; 不对: ${J(cov.other.slice(0, 4))}`);
+  // D2 待机色
+  const d2 = await page.evaluate(() => {
+    const g = window.__game, S = g.fwStatus, mats = {};
+    g.scene.traverse((o) => { for (const m of Array.isArray(o.material) ? o.material : [o.material]) { const mm = /^LK_Role_(\w+)$/.exec(m?.name ?? ""); if (mm && m.emissive) mats[mm[1]] = [m.emissive.r, m.emissive.g, m.emissive.b].map((v) => v * m.emissiveIntensity); } });
+    const arr = S.mesh.instanceColor.array, bad = [];
+    S.tubes.forEach((t, i) => { const e = mats[t.role]; if (!e) { bad.push([t.id, "没有这种花型的材质"]); return; } for (let k = 0; k < 3; k++) if (Math.abs(arr[i * 3 + k] - e[k]) > 1e-3) bad.push([t.id, k, arr[i * 3 + k], e[k]]); });
+    return { bad, roles: Object.keys(mats).length };
+  });
+  check("D2 待机色 = 花型色: 115 个实例的颜色表逐项等于资产里 LK_Role_<花型> 材质的「自发光 × 强度」(≤ 1e-3) —— 盖住静态发光箍之后平时看不出多了东西",
+    d2.bad.length === 0 && d2.roles >= 13, `不对的 [${J(d2.bad.slice(0, 4))}], 花型材质 ${d2.roles} 种`);
+  // D2b 画面上: 环盖住的像素, 有环 / 没环 (露出静态箍) 的平均亮度差 ≤ 15% (沙盒标定: 你的设置 3.8%)
+  {
+    const [p, t, f] = [[5.6, 1.7, 119.4], [9.0, 1.2, 116.0], 50], file = path.join(outDir, "d2b_tmp.png");   // 孔雀屏架近景 3 m (同 B 段的机位; CLOSE 在 B 段的块作用域里)
+    await page.evaluate(([p, t, f]) => { window.__vl.freeze(true); window.__vl.cam(p, t, f); }, [p, t, f]);
+    await page.waitForTimeout(400);
+    // 掩膜: 把环临时涂成纯红 (不过色调映射) 拍一张 —— 取红像素。B 段的 idMap 把实例化网格排除在外, 用不上
+    const maskOf = (b) => { const m = Buffer.alloc(b.length / 3); for (let i = 0; i < m.length; i++) { const o = i * 3; m[i] = b[o] > 200 && b[o + 1] < 40 && b[o + 2] < 40 ? 1 : 0; } return m; };
+    await page.evaluate(() => {
+      const S = window.__game.fwStatus, m = S.mesh;
+      window.__stUpd = S.update;
+      S.update = () => {};
+      m.material.toneMapped = false;
+      const a = m.instanceColor.array;
+      window.__stKeep = Array.from(a);
+      for (let i = 0; i < a.length; i++) a[i] = i % 3 === 0 ? 1 : 0;
+      m.instanceColor.needsUpdate = true;
+    });
+    await page.waitForTimeout(120);
+    await page.screenshot({ path: file });
+    const mask = maskOf(pngRaw(file).b);
+    // 还原: 颜色表写回原值再上传 (模块只上传「与上次不同」的实例 —— 不写回去, 红色会一直留在表里), 然后恢复每帧更新
+    await page.evaluate(() => { const S = window.__game.fwStatus, a = S.mesh.instanceColor.array; a.set(window.__stKeep); S.mesh.instanceColor.needsUpdate = true; S.mesh.material.toneMapped = true; S.update = window.__stUpd; });
+    await page.waitForTimeout(150);
+    const mean = async () => { await page.screenshot({ path: file }); const { w, h, b } = pngRaw(file); let n = 0, s = 0; for (let i = 0; i < w * h; i++) { if (mask[i] !== 1) continue; const o = i * 3; s += 0.2126 * b[o] + 0.7152 * b[o + 1] + 0.0722 * b[o + 2]; n++; } return { n, mean: n ? s / n : 0 }; };
+    const on = await mean();
+    await page.evaluate(() => { window.__game.fwStatus.mesh.visible = false; });
+    await page.waitForTimeout(250);
+    const off = await mean();
+    await page.evaluate(() => { window.__game.fwStatus.mesh.visible = true; window.__vl.freeze(false); });
+    check("D2b 画面上待机与现在一样: 孔雀屏架近景里环盖住的像素, 有环时的平均亮度与没环时 (露出原来的静态箍) 相差 ≤ 15%", on.n >= 200 && Math.abs(on.mean - off.mean) <= 0.15 * off.mean,
+      `${on.n} px: 有环 ${on.mean.toFixed(1)} / 没环 ${off.mean.toFixed(1)} (差 ${(100 * (on.mean - off.mean) / Math.max(1, off.mean)).toFixed(1)}%)`);
+  }
+  // D3 园内点射一次
+  const ser = await page.evaluate(() => new Promise((res) => {
+    const g = window.__game, fw = g.fireworks, S = g.fwStatus, a = S.mesh.instanceColor.array;
+    const l1 = S.tubes.map((t, i) => (t.id.startsWith("L1_") ? i : -1)).filter((i) => i >= 0);   // L1 的 5 根管在实例表里的下标
+    const at = (i) => [a[i * 3], a[i * 3 + 1], a[i * 3 + 2]];
+    let fired = -1, tLaunch = null;
+    const rec = [], tCall = performance.now() / 1000;
+    fw.onLaunch = (e) => { const k = l1.findIndex((q) => q >= 0 && S.tubes[q].id === e.tid); if (k >= 0) { fired = k; tLaunch = performance.now() / 1000; } };   // 跟着实际出膛的那根管 (园内的管按顺序轮换: 进园时的首轮自动烟花可能已经从这座打过一发); 这里只借它取出膛时刻 (D4 另证明状态环不靠它)
+    fw.fire(0);
+    const tick = () => {
+      const now = performance.now() / 1000;
+      if (fired >= 0) {
+        const iF = l1[fired], iN = l1[(fired + 2) % l1.length], age = now - tLaunch, c0 = at(iF);
+        if (rec.length === 0 && c0[2] > 1.5) rec.push({ age, c0, cN: at(iN), loading: S.state.loading.slice() });
+        else if (rec.length === 1 && age >= 0.75) rec.push({ age, c0, cN: at(iN), loading: S.state.loading.slice() });
+        else if (rec.length === 2 && age >= 1.7) {
+          rec.push({ age, c0, cN: at(iN), loading: S.state.loading.slice() });
+          fw.onLaunch = () => {};
+          res({ rec, iF, iN, idF: S.tubes[iF].id, delay: tLaunch - tCall });
+          return;
+        } else if (age > 3.5) {   // 出膛了却一直不白热 / 不按曲线退回 (钩子被拆、颜色表不上传 …): 报错返回, 别一直等 (page.evaluate 没有超时, 会挂死整个脚本)
+          fw.onLaunch = () => {};
+          res({ rec, iF, iN, idF: S.tubes[iF].id, delay: tLaunch - tCall, error: `出膛后 ${age.toFixed(1)} 秒还没走完三段 (只抓到 ${rec.length} 段): 这根环没有白热, 或没有按曲线退回` });
+          return;
+        }
+      } else if (now - tCall > 5) { res({ rec, error: "5 秒内没有出膛" }); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  ser.base0 = idle(ser.iF ?? 0);
+  ser.baseN = idle(ser.iN ?? 0);
+  const [hot, mid, end] = ser.rec;
+  const okHot = !!hot && hot.age <= 0.15 && Math.min(...hot.c0) >= 2.0 && maxErr(hot.c0, expect(ser.base0, hot.age)) <= 0.2 && hot.loading.includes(0) && maxErr(hot.cN, ser.baseN.map((v) => v * 0.35)) <= 0.02;
+  const okMid = !!mid && maxErr(mid.c0, expect(ser.base0, mid.age)) <= 0.2 && mid.loading.length === 0 && maxErr(mid.cN, ser.baseN) <= 0.02;
+  const okEnd = !!end && maxErr(end.c0, ser.base0) <= 0.02 && maxErr(end.cN, ser.baseN) <= 0.02;
+  const f3 = (c) => `[${c.map((v) => v.toFixed(2)).join(" ")}]`;
+  check("D3 园内点射一次 (L1, 这一发实际用的那根管): 出膛那一帧这根环 = 纯白 2.4 倍 (r g b 都 ≥ 2)、同一座还没打的管变暗到 35%; 0.75 秒后按 (1 − t/1.5)^1.5 退下来、其余的管已回到花型色 (装填 0.6 秒); 1.7 秒后全部回到待机色",
+    okHot && okMid && okEnd && ser.delay < 0.2, ser.error ?? `白热 +${hot?.age.toFixed(2)}s ${hot ? f3(hot.c0) : "没抓到"} 邻管 ${hot ? f3(hot.cN) : "-"} | 0.75 秒 ${mid ? f3(mid.c0) : "没抓到"} 邻管 ${mid ? f3(mid.cN) : "-"} | 1.7 秒 ${end ? f3(end.c0) : "没抓到"} | 待机 ${f3(ser.base0)}`);
+  // D4 专用钩子
+  const d4 = await page.evaluate((lid) => new Promise((res) => {
+    const g = window.__game, fw = g.fireworks, S = g.fwStatus, a = S.mesh.instanceColor.array, l2 = S.tubes.map((t, i) => (t.id.startsWith("L2_") ? i : -1)).filter((i) => i >= 0);
+    fw.onLaunch = () => {};
+    fw.fire(lid);
+    const t0 = performance.now();
+    const tick = () => {
+      if (l2.some((i) => a[i * 3 + 2] > 1.5)) { res({ ok: true, ms: Math.round(performance.now() - t0) }); return; }   // 这一发实际用的那根管 (园内的管按顺序轮换)
+      if (performance.now() - t0 > 3000) { res({ ok: false }); return; }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), lidIdx.indexOf("L2"));
+  check("D4 状态环走专用钩子: 把取证的 onLaunch 改写成空函数再点射 L2, L2 出膛的那根管照样白热 (不借 onLaunch —— 验收脚本都会改写它)",
+    d4.ok, d4.ok ? `${d4.ms} ms 内白热` : "3 秒内没有白热");
+  await page.waitForTimeout(1700);
+  // D5 靠近
+  const CYAN = [0.2747, 0.7683, 0.6939];
+  await page.evaluate(() => { const p = window.__game.player; p.teleport(22, 24.6, 0); p.setView(0, 0); });
+  // 等「已经画上去」的状态, 别等 interact 的标志: interact 每帧排在状态环之后才更新, 等到它的时候环还是上一帧的旧色 (2026-12-02 批处理里三次全挂在这)。
+  // 后面几步也会因此挤进同一帧的间隙 —— 人传送走、「普通烟花」刚关, 状态环拿到的还是上一帧的「就近」→ 读到一帧的过渡色 (D6 的 0.169 就是这么来的)
+  await page.waitForFunction(() => window.__game.fwStatus.state.near === 0 && window.__game.fwStatus.state.heatMax === 0, null, { timeout: 5000 }).catch(() => {});   // 没有管在留余辉: 留余辉的管是白的, 不转青
+  const near = await page.evaluate(() => { const arr = Array.from(window.__game.fwStatus.mesh.instanceColor.array); return { near: window.__game.interact.nearLauncher(), l1: window.__game.fwStatus.tubes.map((t, i) => [t.id, arr.slice(i * 3, i * 3 + 3)]).filter((q) => q[0].startsWith("L1_")).map((q) => q[1]), l3: window.__st.col("L3_willow0") }; });
+  await page.evaluate(() => { window.__game.player.teleport(0, 130, 0); });
+  await page.waitForFunction(() => window.__game.fwStatus.state.near === -1 && window.__game.fwStatus.state.heatMax === 0, null, { timeout: 5000 }).catch(() => {});   // 走开: 等环画回花型色 (没有管在留余辉)
+  const farL1 = await page.evaluate(() => window.__st.col("L1_peonyIn2"));
+  check("D5 靠近转灵火青: 站到 L1 旁 2.6 米 (能按 F) → 这一整座 5 根管的环都是 #8FE3D9, 别的发射架不变; 走开 100 多米 → 回到花型色",
+    near.near === 0 && near.l1.length === 5 && near.l1.every((c) => maxErr(c, CYAN) <= 0.01) && maxErr(near.l3, idle(idx("L3_willow0"))) <= 0.02 && maxErr(farL1, idle(idx("L1_peonyIn2"))) <= 0.02,
+    `就近 ${near.near}; L1 ${near.l1.map((c) => c.map((v) => v.toFixed(2)).join("/")).join("  ")}; 走开后 ${f3(farL1)}`);
+  // D6 不可用
+  const dim = async () => { const a = await cols(); const e = (t, k) => maxErr(a.slice(idx(t.id) * 3, idx(t.id) * 3 + 3), idle(idx(t.id)).map((v) => v * k)); const worst = (list, k) => list.reduce((b, t) => { const d = e(t, k); return d > b.d ? { d, id: t.id, c: a.slice(idx(t.id) * 3, idx(t.id) * 3 + 3), want: idle(idx(t.id)).map((v) => v * k) } : b; }, { d: -1 });   // 失败时报出偏得最多的那根管 (哪种状态一眼能看出)
+    return { park: Math.max(...PARK.map((t) => e(t, 0.25))), gate: Math.max(...GATE.map((t) => e(t, 1))), wp: worst(PARK, 0.25), wg: worst(GATE, 1) }; };
+  await page.evaluate(() => window.__settings.store.set("fireworkRegular", false));
+  // 三次都等「这一状态已经画上去 + 人不在发射架旁 + 没有管在留余辉」: 留余辉的管按设计不受「不可用」压, 赶上余辉时量会把它们当成没熄
+  const painted = (block) => { const st = window.__game.fwStatus.state; return st.block === block && st.near === -1 && st.heatMax === 0; };   // 自带全部逻辑: waitForFunction 的函数是序列化到页面里执行的, 引用不到这边的闭包
+  await page.waitForFunction(painted, "off", { timeout: 5000 }).catch(() => {});
+  const off = await dim();
+  await page.evaluate(() => window.__settings.store.set("fireworkRegular", true));
+  await page.evaluate(() => window.__game.fireworks.setLock(true));
+  await page.waitForFunction(painted, "show", { timeout: 5000 }).catch(() => {});
+  const show = await dim();
+  await page.evaluate(() => window.__game.fireworks.setLock(false));
+  await page.waitForFunction(painted, "", { timeout: 5000 }).catch(() => {});
+  const back = await cols();
+  check("D6 不可用: 「普通烟花」关着 (F 点射被拒) → 园内 25 根管的环都熄到待机色的 25%, 门口 90 根不变; 大秀放映中 (setLock) 同样; 恢复后 115 根都回到待机色",
+    off.park <= 0.02 && off.gate <= 0.02 && show.park <= 0.02 && show.gate <= 0.02 && TUBES.every((t) => maxErr(back.slice(idx(t.id) * 3, idx(t.id) * 3 + 3), idle(idx(t.id))) <= 0.02),
+    `关着: 园内偏差 ${off.park.toFixed(3)} / 门口 ${off.gate.toFixed(3)} | 放映中: ${show.park.toFixed(3)} / ${show.gate.toFixed(3)}${off.park > 0.02 || show.park > 0.02 ? ` | 园内偏得最多: 关着 ${off.wp.id ?? "-"} ${f3(off.wp.c ?? [0])} (应为 ${f3(off.wp.want ?? [0])}), 放映中 ${show.wp.id ?? "-"} ${f3(show.wp.c ?? [0])}` : ""}`);
+  // D7 跟「烟花亮度」滑杆 (待机色不跟; 白热 0 = 没有、200% = 峰值翻倍)
+  const fireWatch = (id) => page.evaluate((id) => new Promise((res) => {
+    const g = window.__game, fw = g.fireworks, S = g.fwStatus, c0 = window.__st.col(id);
+    fw.onLaunch = (e) => { if (e.tid === id) requestAnimationFrame(() => requestAnimationFrame(() => res({ c: window.__st.col(id), c0 }))); };   // 出膛之后再过两帧读 (状态环在出膛之后的下一帧才重画)
+    fw.fire(S.tubes.find((t) => t.id === id).lid);
+    setTimeout(() => res({ c: window.__st.col(id), c0, error: "没有出膛" }), 2500);
+  }), id);
+  await page.evaluate(() => window.__settings.store.set("fireworkBright", 0));
+  const z = await fireWatch("L3_willow0");
+  await page.waitForTimeout(1700);
+  await page.evaluate(() => window.__settings.store.set("fireworkBright", 200));
+  const d = await fireWatch("L4_willow0");
+  const dHot = await page.evaluate(() => new Promise((res) => { const t0 = performance.now(); const tick = () => { const c = window.__st.col("L4_willow0"); if (Math.min(...c) >= 3.5) { res({ c, ok: true }); return; } if (performance.now() - t0 > 600) { res({ c, ok: false }); return; } requestAnimationFrame(tick); }; requestAnimationFrame(tick); }));
+  const idle200 = await page.evaluate(() => window.__st.col("L5_crossette0"));
+  await page.evaluate(() => window.__settings.store.set("fireworkBright", 100));
+  check("D7 跟「烟花亮度」滑杆: 0 = 没有白热 (出膛后这根环的颜色不变), 200% = 白热峰值翻倍 (最暗的通道 ≥ 3.5; 100% 时是 2.4); 待机色在两档下都与 100% 相同 (待机色是场景, 不跟滑杆)",
+    !z.error && maxErr(z.c, z.c0) <= 0.02 && !d.error && dHot.ok && maxErr(idle200, idle(idx("L5_crossette0"))) <= 0.02,
+    `0 档出膛 ${f3(z.c)} (待机 ${f3(z.c0)}) | 200% 白热 ${f3(dHot.c)} | 200% 下别的管 ${f3(idle200)}`);
+  await page.waitForTimeout(1700);
+  // D8 门口: 和风大秀走的就是这条接口 (launchTube); 出膛的管白热 → 1.7 秒后回待机, 邻管不动; 字段不全的管对象被拒绝时环也不亮
+  const d8 = await page.evaluate(async () => {
+    const g = window.__game, fw = g.fireworks, raw = window.__park.gate.tubes.find((q) => q.id === "H_E_brush3");
+    const tube = { id: raw.id, x: raw.muzzle[0], z: raw.muzzle[2], mz: raw.muzzle[1], ax: raw.axis[0], ay: raw.axis[1], az: raw.axis[2] };
+    const nb0 = window.__st.col("H_E_brush4");
+    const ok = fw.launchTube(tube, 35.2, 3.7, "brush", tube);
+    const t0 = performance.now();
+    const hotC = await new Promise((res) => { const tick = () => { const c = window.__st.col(raw.id); if (c[2] > 1.5) { res({ c, ms: Math.round(performance.now() - t0) }); return; } if (performance.now() - t0 > 1500) { res(null); return; } requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+    const nbHot = window.__st.col("H_E_brush4");
+    await new Promise((r) => setTimeout(r, 1600));
+    const endC = window.__st.col(raw.id);
+    const bad = fw.launchTube(raw, 35.2, 3.7, "brush", raw);   // 清单里的原始管对象 (没有展开的 x / z / mz / ax …): 该被拒绝
+    const nbBad = window.__st.col("H_E_brush4");
+    return { ok, hotC, nb0, nbHot, endC, bad, nbBad, idleHot: window.__st.col("H_E_brush5") };
+  });
+  check("D8 门口逐管余辉 (和风大秀用的接口 launchTube): 孔雀屏架的一根管出膛后 1.5 秒内白热 (蓝通道 > 1.5)、邻管不动; 1.6 秒后回到待机色; 字段不全的管对象被拒绝 (返回 false), 它的邻管也纹丝不动",
+    d8.ok && !!d8.hotC && d8.endC[2] < 0.3 && d8.bad === false && maxErr(d8.nbHot, d8.nb0) <= 0.02 && maxErr(d8.nbBad, d8.nb0) <= 0.02,
+    `入列 ${d8.ok}; 白热 ${d8.hotC ? `${f3(d8.hotC.c)} (+${d8.hotC.ms} ms)` : "没抓到"}; 1.6 秒后 ${f3(d8.endC)}; 邻管 ${f3(d8.nb0)} → ${f3(d8.nbHot)}; 坏对象返回 ${d8.bad}`);
+  // D9 性能: 状态环只多 1 个 draw call、115 × 32 = 3680 个三角面
+  const perf = await page.evaluate(() => window.__st.perf(30));
+  check("D9 性能: 状态环自己只多 1 个 draw call、3680 个三角面 (115 × 32)", Math.abs(perf.dCalls - 1) <= 0.05 && Math.abs(perf.dTris - 3680) <= 1,
+    `draw call +${perf.dCalls.toFixed(2)}, 三角面 +${Math.round(perf.dTris)}`);
+  await page.context().close();
+}
+// ---------------------------------------------------------------------------------------------- E -- 键位条补 F
+if (ONLY.has("E")) {
+  const page = await openPage(USER);
+  const keys = await page.evaluate(() => [...document.querySelectorAll(".keys-bar .key-group")].map((q) => `${q.querySelector(".keycap")?.textContent ?? ""}=${q.querySelector(".key-label")?.textContent ?? ""}`));
+  check("E0 键位条补了 F: 七组键帽 = 移动 / 跳跃 / 互动 / F 烟花 / 疾走 / 释放鼠标 / 设置 (F 紧跟在 E 后面; 文案「烟花」是用户 2026-12-02 定的 —— F 在园内是点射, 在环廊 / 点火台旁是放大秀)",
+    J(keys) === J(["W A S D=移动", "Space=跳跃", "E=互动", "F=烟花", "Shift=疾走", "Esc=释放鼠标", "O=设置"]), J(keys));
   await page.context().close();
 }
 check("全程无控制台报错 / 页面异常", errors.length === 0, errors.slice(0, 3).join(" | "));

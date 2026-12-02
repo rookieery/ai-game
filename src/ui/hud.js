@@ -69,6 +69,7 @@ export function createHUD() {
     keycap("W A S D", "移动"),
     keycap("Space", "跳跃"),
     keycap("E", "互动"),
+    keycap("F", "烟花"), // 靠近发射架单发点射; 环廊 / 大门口点火台旁放烟花大秀 (烟花 v2.9 补上, 用户 2026-12-02 定文案「烟花」)
     keycap("Shift", "疾走"),
     keycap("Esc", "释放鼠标"),
     keycap("O", "设置"),

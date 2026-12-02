@@ -21,6 +21,7 @@ import { SHOW_PROGRAMS, SHOW_PROGRAM_KEY, SHOW_PROGRAM_DEFAULT } from "./fx/fw_p
 import { createFireworkCurtain } from "./fx/fw_curtain.js";
 import { createFireworkTrails } from "./fx/fw_trails.js";
 import { createFireworkGround } from "./fx/fw_ground.js";
+import { createLauncherStatus } from "./fx/fw_status.js";
 import { createWisps } from "./fx/wisps.js";
 import { createWind } from "./fx/wind.js";
 import { createHUD } from "./ui/hud.js";
@@ -49,6 +50,10 @@ fireworks.onRibbons = fwTrails.spawn;
 // 亮柱接在烟花的专用钩子 onAscent 上 (定向弹出膛时)。地面点光在这里 (启动时) 建好: 运行时加灯会让所有受光材质重编译
 const fwGround = createFireworkGround(scene, { camera, renderer });
 fireworks.onAscent = fwGround.ascent;
+// 发射器状态环 (v2.9, 2026-12-02): 每根管出膛时亮一下再退回花型色, 装填中变暗, 靠近能点射的发射架转灵火青。
+// 接在烟花的专用钩子 onMuzzle 上 (取证的 onLaunch 会被验收改写, 不能借用); 管的位置在 boot 里才到 (fwStatus.setTubes)。不加灯
+const fwStatus = createLauncherStatus(scene, { fireworks, near: () => interact?.nearLauncher() ?? -1 });
+fireworks.onMuzzle = fwStatus.muzzle;
 const wisps = createWisps(scene);
 
 // ---------- 游戏状态 ----------
@@ -119,6 +124,7 @@ function applyAllSettings() {
   fwCurtain.applySettings(settings.values); // 「烟花烟雾」= 七彩雨帘的烟量; 枝头与亮线跟着「烟花亮度」
   fwTrails.applySettings(settings.values);  // 拖尾花型跟着「烟花亮度」
   fwGround.applySettings(settings.values); // 地面烟花件: 亮划 / 火光 / 地面照明跟着「烟花亮度」, 烟跟着「烟花烟雾」
+  fwStatus.applySettings(settings.values); // 发射器状态环: 白热 / 余辉跟着「烟花亮度」(待机的花型色不动)
   fwShows.applySettings(settings.values); // 塔顶大秀的密度 (大秀在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
@@ -145,7 +151,8 @@ const manager = createLoadingManager({
 });
 
 // 七彩雨帘 / 拖尾花型 / 地面烟花件排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂与出膛 (出生数据当帧上传)
-const updates = [world, mist, fireworks, fwCurtain, fwTrails, fwGround, wisps];
+// 发射器状态环紧跟烟花: 读烟花的装填冷却与「普通烟花 / 大秀」状态 (fireworks.update 开头才更新时钟)
+const updates = [world, mist, fireworks, fwStatus, fwCurtain, fwTrails, fwGround, wisps];
 
 async function boot() {
   // 碰撞与玩法锚点
@@ -176,6 +183,8 @@ async function boot() {
   world.setParkLights(park?.lights);
   world.applySettings(settings.values);
   fireworks.setLaunchers(park?.launchers); // 园内 7 座 { id, kind, x, z, dx, dz, mz, tubes … } (清单缺失时 fireworks 用兜底的 6 站)
+  // 发射器状态环 (v2.9): 门口 90 根 + 园内 25 根管。清单缺失时没有环, 发射器照常是资产里那圈静态的发光箍
+  fwStatus.setTubes(park?.gate, park?.launchers);
 
   // 过山车碰撞表 (M3): 合并进 park (rects=盒墙 / circles=柱 / steps=台阶顶面由控制器接管)
   try {
@@ -490,6 +499,7 @@ window.__game = {
   get coasterGate() { return coasterGate; },
   get tower() { return tower; },
   get interact() { return interact; },
+  get fwStatus() { return fwStatus; },
   get audio() { return audio; },
   get fireworks() { return fireworks; },
   get fwDirector() { return fwDirector; },

@@ -1,0 +1,6 @@
+{
+ "_note": "场景里的灯数, 加发射器状态环 (烟花 v2.9) 之前量的基线: 把 src/main.js 换成 d10cac5 的那份 (还没接 fw_status) 量到 点光 27 / 平行光 1 / 半球光 1; 加环后仍是这个数 —— 状态环不加灯, 冷启动与显卡负担不变的前提。谁改了灯数要在这里写明原因和冷启动的代价 (每 2 盏点光约 +0.7 秒: 所有受光材质都要重编译)。量法见 shots/fw_launcher_review/b3/tools/lights_baseline.mjs (拦下 dev 服务器吐出的 main.js 换成旧文件)。",
+ "rev": "d10cac5",
+ "measured": "2026-12-02",
+ "lights": { "PointLight": 27, "DirectionalLight": 1, "HemisphereLight": 1 }
+}

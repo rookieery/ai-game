@@ -320,6 +320,8 @@ def mortar(o, tag, muzzle, axis, r, L, role, M, pins=True, shell=True):
     o.append(add_torus(f"{tag}_lip", r + 0.004, lip_t, m - d * (0.004 + lip_t), d, M["gold"], ms=ms_lip, ns=ns_lip, xdir=sd))
     hg = max(0.045, 0.32 * r)                                   # 唇下发光箍: 竖直面上最亮的一圈识别色
     zg = 0.004 + 2 * lip_t + hg / 2
+    # ↑ 唇下发光箍: 运行时的状态环 (src/fx/fw_status.js) 就盖在它上面 —— 这里的位置式子 (zg / hg / 半径 r + 0.006) 那边照抄了一份 (BAND),
+    #   改这里要同步改那里 (scripts/verify_launchers.mjs 的 D1 按资产核对); 花型色那边直接读材质, 不用同步
     o.append(add_cyl(f"{tag}_glow", r + 0.006, hg, m - d * zg, d, R, 14, sd, caps=False))
     hb = max(0.08, 0.45 * r)                                    # 管身中段色带
     o.append(add_cyl(f"{tag}_band", r + 0.005, hb, m - d * (L * 0.46), d, R, 14, sd, caps=False))
