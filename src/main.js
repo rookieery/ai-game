@@ -22,6 +22,7 @@ import { createFireworkCurtain } from "./fx/fw_curtain.js";
 import { createFireworkTrails } from "./fx/fw_trails.js";
 import { createFireworkGround } from "./fx/fw_ground.js";
 import { createLauncherStatus } from "./fx/fw_status.js";
+import { createFireworkDrones } from "./fx/fw_drones.js";
 import { createWisps } from "./fx/wisps.js";
 import { createWind } from "./fx/wind.js";
 import { createHUD } from "./ui/hud.js";
@@ -54,6 +55,9 @@ fireworks.onAscent = fwGround.ascent;
 // 接在烟花的专用钩子 onMuzzle 上 (取证的 onLaunch 会被验收改写, 不能借用); 管的位置在 boot 里才到 (fwStatus.setTubes)。不加灯
 const fwStatus = createLauncherStatus(scene, { fireworks, near: () => interact?.nearLauncher() ?? -1 });
 fireworks.onMuzzle = fwStatus.muzzle;
+// 无人机环 (烟花 v2.10 第 1 期, 2026-12-04): 第三种大秀「无人机」的画面 —— 一个实例化网格 (1 个 draw call, 不加灯), 位置 / 颜色 / 闪烁都在着色器里
+// 按演出时钟解析求出。这一期只建实例: 空闲时整组不画; 接入大秀 (环廊上按 F 触发、「大秀曲目」里选) 是第 2 期的 fw_show_drone.js
+const fwDrones = createFireworkDrones(scene, { camera, renderer });
 const wisps = createWisps(scene);
 
 // ---------- 游戏状态 ----------
@@ -125,6 +129,7 @@ function applyAllSettings() {
   fwTrails.applySettings(settings.values);  // 拖尾花型跟着「烟花亮度」
   fwGround.applySettings(settings.values); // 地面烟花件: 亮划 / 火光 / 地面照明跟着「烟花亮度」, 烟跟着「烟花烟雾」
   fwStatus.applySettings(settings.values); // 发射器状态环: 白热 / 余辉跟着「烟花亮度」(待机的花型色不动)
+  fwDrones.applySettings(settings.values); // 无人机环: 整幅画面跟着「烟花亮度」
   fwShows.applySettings(settings.values); // 塔顶大秀的密度 (大秀在 boot 里才建好, 建好后自己补应用一次)
   wisps.applySettings(settings.values);
   if (player) player.applySettings(settings.values);
@@ -152,7 +157,8 @@ const manager = createLoadingManager({
 
 // 七彩雨帘 / 拖尾花型 / 地面烟花件排在烟花之后: 每帧读的是本帧 fireworks.update 里新发生的爆裂与出膛 (出生数据当帧上传)
 // 发射器状态环紧跟烟花: 读烟花的装填冷却与「普通烟花 / 大秀」状态 (fireworks.update 开头才更新时钟)
-const updates = [world, mist, fireworks, fwStatus, fwCurtain, fwTrails, fwGround, wisps];
+// 无人机环不读别的模块 (演出中每帧只推自己的时钟), 排在地面烟花件之后
+const updates = [world, mist, fireworks, fwStatus, fwCurtain, fwTrails, fwGround, fwDrones, wisps];
 
 async function boot() {
   // 碰撞与玩法锚点
@@ -509,6 +515,7 @@ window.__game = {
   get fwCurtain() { return fwCurtain; },
   get fwTrails() { return fwTrails; },
   get fwGround() { return fwGround; },      // v2.6 地面烟花件 (开场的扇形喷泉 / 金喷泉 / 升空亮柱)
+  get fwDrones() { return fwDrones; },      // v2.10 无人机环 (第 1 期: 只有画面; 第 2 期接入大秀)
   get camera() { return camera; },
   renderer,
   scene,
