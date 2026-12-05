@@ -6,6 +6,7 @@
 export const SHOW_PROGRAMS = [
   { id: "classic", label: "经典" },     // 第一种塔顶大秀 (照 video/fire.mp4 排的, fx/fw_show.js)
   { id: "kiku", label: "和风·菊" },     // 第二种 (照 video/fire2.mp4 排的, fx/fw_show_jp.js)
+  { id: "drone", label: "无人机" },     // 第三种 (照 video/fire.mp4 无人机段做的, fx/fw_show_drone.js)
 ];
 export const SHOW_PROGRAM_KEY = "fireworkShowProgram";
 export const SHOW_PROGRAM_DEFAULT = SHOW_PROGRAMS[0].id;

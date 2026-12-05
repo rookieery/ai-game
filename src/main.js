@@ -17,6 +17,7 @@ import { createFireworks } from "./fx/fireworks.js";
 import { createFireworkDirector } from "./fx/fw_director.js";
 import { createFireworkShow } from "./fx/fw_show.js";
 import { createFireworkShowJp } from "./fx/fw_show_jp.js";
+import { createFireworkShowDrone } from "./fx/fw_show_drone.js";
 import { SHOW_PROGRAMS, SHOW_PROGRAM_KEY, SHOW_PROGRAM_DEFAULT } from "./fx/fw_programs.js";
 import { createFireworkCurtain } from "./fx/fw_curtain.js";
 import { createFireworkTrails } from "./fx/fw_trails.js";
@@ -71,8 +72,9 @@ let tower = null;
 let fwDirector = null;
 let fwShow = null;
 let fwShowJp = null;
-// 塔顶烟花大秀 (v2.2 经典 / v2.4 和风·菊): 站上缠魂塔环廊按 F 触发。曲目表见 fx/fw_programs.js —— 加一种大秀 = 写模块 + 在这里对上构造函数
-const SHOW_FACTORIES = { classic: createFireworkShow, kiku: createFireworkShowJp };
+let fwShowDrone = null;
+// 塔顶烟花大秀 (v2.2 经典 / v2.4 和风·菊 / v2.10 无人机): 站上缠魂塔环廊按 F 触发。曲目表见 fx/fw_programs.js —— 加一种大秀 = 写模块 + 在这里对上构造函数
+const SHOW_FACTORIES = { classic: createFireworkShow, kiku: createFireworkShowJp, drone: createFireworkShowDrone };
 // 分发 (v2.4): 交互层 / F 键只认这个对象, 它转给设置「大秀曲目」选的那一场。
 // 同一时间只能有一场在放: 有大秀在放映 (清场 / 放映 / 收尾) 时, 提示与触发都只认这一场 —— 放映中改曲目、或另一场来点, 都不生效
 // v2.5 两个站点: 大门口的点火台 (固定放门口这一场 = 和风·菊, 不管下拉框选的是什么) 和 缠魂塔环廊 (放下拉框选的那一场)。
@@ -287,10 +289,11 @@ async function boot() {
   for (const p of SHOW_PROGRAMS) {
     const create = SHOW_FACTORIES[p.id];
     if (!create) continue;
-    fwShows.byId[p.id] = create({ fireworks, fwTrails, fwGround, player, park, camera, hud, getState: () => game.state });
+    fwShows.byId[p.id] = create({ fireworks, fwTrails, fwGround, fwDrones, player, park, camera, hud, getState: () => game.state });
   }
   fwShow = fwShows.byId.classic ?? null;
   fwShowJp = fwShows.byId.kiku ?? null;
+  fwShowDrone = fwShows.byId.drone ?? null;
   fwShows.applySettings(settings.values); // 恢复持久化的「大秀密度」(applyAllSettings 初次执行时大秀还没建)
   interact = createInteract({
     input, hud, audio,
@@ -510,8 +513,9 @@ window.__game = {
   get fireworks() { return fireworks; },
   get fwDirector() { return fwDirector; },
   get fwShow() { return fwShow; },
-  get fwShowJp() { return fwShowJp; },   // v2.4 和风大秀「菊」
-  get fwShows() { return fwShows; },     // v2.4 大秀分发器 (按设置「大秀曲目」转给选中的那一场)
+  get fwShowJp() { return fwShowJp; },       // v2.4 和风大秀「菊」
+  get fwShowDrone() { return fwShowDrone; }, // v2.10 无人机大秀
+  get fwShows() { return fwShows; },         // v2.4 大秀分发器 (按设置「大秀曲目」转给选中的那一场)
   get fwCurtain() { return fwCurtain; },
   get fwTrails() { return fwTrails; },
   get fwGround() { return fwGround; },      // v2.6 地面烟花件 (开场的扇形喷泉 / 金喷泉 / 升空亮柱)
