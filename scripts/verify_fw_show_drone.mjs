@@ -133,9 +133,9 @@ const c1 = await page.evaluate(async () => {
   const promptAfter = g.fwShows.prompt();
   return { at15, at32, at40, promptAfter };
 });
-check("C1 生命周期: 15s (hold) 与 32s (comets) 保持 running 且在画; 40.1s 熄灭后自动切回 idle、无人机停掉 (active=false, drawing=false)、普通烟花解锁、环廊提示回来",
-  c1.at15.phase === "running" && c1.at15.dPhase === "hold" && c1.at15.drawing &&
-  c1.at32.phase === "running" && c1.at32.dPhase === "comets" && c1.at32.drawing &&
+check("C1 生命周期: 15s 与 32s 保持 running (burn 态) 且在画; 40.1s 熄灭后自动切回 idle、无人机停掉 (active=false, drawing=false)、普通烟花解锁、环廊提示回来",
+  c1.at15.phase === "running" && c1.at15.dPhase === "burn" && c1.at15.drawing &&
+  c1.at32.phase === "running" && c1.at32.dPhase === "burn" && c1.at32.drawing &&
   c1.at40.phase === "idle" && c1.at40.active === false && c1.at40.drawing === false && c1.at40.lock === "" && c1.promptAfter?.key === "F",
   `15s=${JSON.stringify(c1.at15)} | 32s=${JSON.stringify(c1.at32)} | 40.1s=${JSON.stringify(c1.at40)}`);
 
